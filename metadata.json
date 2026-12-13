@@ -1,0 +1,6 @@
+{
+  "name": "Sovereign Index",
+  "description": "Global intelligence atlas comparing GDP, military power, per capita income, overall national strength, and soft power influence across all 195 countries.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
