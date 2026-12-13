@@ -98,6 +98,7 @@ import {
 } from '../data/resourcesAndTrends';
 import { formatVisitors } from '../data/softPowerData';
 import { MICROSTATE_COORDS } from '../utils/visitorLocation';
+import { applyLocaleMapBoundaries } from '../utils/regionalMapBoundaries';
 
 // Mainland centers for nations with overseas territories or wide spans so Focus My Country centers cleanly
 const MAINLAND_CENTER_OVERRIDES: Record<string, [number, number]> = {
@@ -401,20 +402,24 @@ export const WorldMap: React.FC<WorldMapProps> = ({
   const [selectedAirHub, setSelectedAirHub] = useState<AviationHub | null>(null);
   const [showLandRoutes, setShowLandRoutes] = useState(false);
   const [selectedLandCorridor, setSelectedLandCorridor] = useState<LandCorridor | null>(null);
-  const [isVisitorFocused, setIsVisitorFocused] = useState(false);
+  const [visitorCardMode, setVisitorCardMode] = useState<'pill' | 'expanded' | 'hidden'>('pill');
   const [mousePos, setMousePos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState(1.12);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [rotation, setRotation] = useState<[number, number]>([-20, -18]);
-  const rotationRef = useRef<[number, number]>([-20, -18]);
+  const [rotation, setRotation] = useState<[number, number]>(() => {
+    const initialCoord =
+      MAINLAND_CENTER_OVERRIDES[visitorIso3] ?? MICROSTATE_COORDS[visitorIso3];
+    if (initialCoord) {
+      return [-initialCoord[0], Math.max(-68, Math.min(68, -initialCoord[1]))];
+    }
+    return [-20, -18];
+  });
+  const rotationRef = useRef<[number, number]>(rotation);
   const focusAnimRef = useRef<number | null>(null);
   const lastFocusSignalRef = useRef<number>(focusVisitorSignal);
-  const [isAutoRotating, setIsAutoRotating] = useState<boolean>(() => {
-    if (typeof window !== 'undefined' && window.matchMedia) {
-      return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    }
-    return true;
-  });
+  const lastAutoCenteredIsoRef = useRef<string | null>(null);
+  const prevRegionRef = useRef<Region | 'All'>(selectedRegion);
+  const [isAutoRotating, setIsAutoRotating] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState(false);
   const dragStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const dragMovedRef = useRef<number>(0);
@@ -429,8 +434,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     };
   }, []);
 
-  // Smoothly focus the 3D globe when region filter changes
+  // Smoothly focus the 3D globe only when the user changes the region filter
   useEffect(() => {
+    if (prevRegionRef.current === selectedRegion) return;
+    prevRegionRef.current = selectedRegion;
     if (viewMode === 'globe') {
       setRotation(REGION_ROTATIONS[selectedRegion]);
     }
@@ -536,13 +543,18 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     return map;
   }, [countries]);
 
-  const geoFeatures = useMemo(() => {
+  const baseGeoFeatures = useMemo(() => {
     const topology = worldAtlas as unknown as Topology<{
       countries: GeometryCollection<{ name: string }>;
     }>;
     const fc = feature(topology, topology.objects.countries);
     return fc.features.filter((f) => String(f.id) !== '010');
   }, []);
+
+  const geoFeatures = useMemo(
+    () => applyLocaleMapBoundaries(baseGeoFeatures, visitorIso3),
+    [baseGeoFeatures, visitorIso3]
+  );
 
   const graticuleGeo = useMemo(() => geoGraticule10(), []);
 
@@ -724,6 +736,19 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     [countryByIso3, visitorIso3]
   );
 
+  const visitorGeoFeature = useMemo(() => {
+    if (!visitorCountry) return null;
+    return (
+      geoFeatures.find((geo) => {
+        const rawId = String(geo.id ?? '').padStart(3, '0');
+        return (
+          rawId === visitorCountry.numericId ||
+          String(geo.id) === String(Number(visitorCountry.numericId))
+        );
+      }) ?? null
+    );
+  }, [visitorCountry, geoFeatures]);
+
   // Resolve [lon, lat] center for the visitor's country (supports all 197 nations)
   const visitorCoords = useMemo<[number, number] | null>(() => {
     if (!visitorCountry) return null;
@@ -733,26 +758,19 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     if (MICROSTATE_COORDS[visitorCountry.iso3]) {
       return MICROSTATE_COORDS[visitorCountry.iso3];
     }
-    const matchedGeo = geoFeatures.find((geo) => {
-      const rawId = String(geo.id ?? '').padStart(3, '0');
-      return (
-        rawId === visitorCountry.numericId ||
-        String(geo.id) === String(Number(visitorCountry.numericId))
-      );
-    });
-    if (matchedGeo) {
-      const centroid = geoCentroid(matchedGeo);
+    if (visitorGeoFeature) {
+      const centroid = geoCentroid(visitorGeoFeature);
       if (Number.isFinite(centroid[0]) && Number.isFinite(centroid[1])) {
         return [centroid[0], centroid[1]];
       }
     }
     const fallbackRot = REGION_ROTATIONS[visitorCountry.region];
     return [-fallbackRot[0], -fallbackRot[1]];
-  }, [visitorCountry, geoFeatures]);
+  }, [visitorCountry, visitorGeoFeature]);
 
-  // Projected pin for the visitor's country when Focus My Country is active
+  // Always-on projected beacon pin for the visitor's home country when visible on globe or 2D map
   const projectedVisitorPin = useMemo(() => {
-    if (!isVisitorFocused || !visitorCoords) return null;
+    if (!visitorCoords) return null;
     if (viewMode === 'globe') {
       const centerGeo: [number, number] = [-rotation[0], -rotation[1]];
       if (geoDistance(visitorCoords, centerGeo) > Math.PI / 2 - 0.04) return null;
@@ -761,20 +779,12 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     }
     const pt = flatProjection(visitorCoords);
     return pt ? { x: pt[0], y: pt[1] } : null;
-  }, [isVisitorFocused, visitorCoords, viewMode, globeProjection, flatProjection, rotation]);
+  }, [visitorCoords, viewMode, globeProjection, flatProjection, rotation]);
 
-  const handleFocusMyCountry = useCallback(() => {
-    if (!visitorCountry || !visitorCoords) return;
-
-    setSelectedChokepoint(null);
-    setSelectedAirHub(null);
-    setSelectedLandCorridor(null);
-    setIsVisitorFocused(true);
-    setIsAutoRotating(false);
-
-    if (viewMode === 'globe') {
-      const targetLon = -visitorCoords[0];
-      const targetLat = Math.max(-68, Math.min(68, -visitorCoords[1]));
+  const animateGlobeToCoords = useCallback(
+    (coords: [number, number], targetZoom?: number) => {
+      const targetLon = -coords[0];
+      const targetLat = Math.max(-68, Math.min(68, -coords[1]));
       const [startLon, startLat] = rotationRef.current;
       const deltaLon = ((targetLon - startLon + 540) % 360) - 180;
       const deltaLat = targetLat - startLat;
@@ -788,16 +798,18 @@ export const WorldMap: React.FC<WorldMapProps> = ({
         focusAnimRef.current = null;
       }
 
-      if (reducedMotion) {
+      if (reducedMotion || (Math.abs(deltaLon) < 0.25 && Math.abs(deltaLat) < 0.25)) {
         setRotation([targetLon, targetLat]);
-        setZoom(1.4);
+        if (typeof targetZoom === 'number') {
+          setZoom(targetZoom);
+        }
         return;
       }
 
       const startTime = performance.now();
       const duration = 680;
       const startZoom = zoom;
-      const targetZoom = Math.max(startZoom, 1.4);
+      const resolvedTargetZoom = typeof targetZoom === 'number' ? targetZoom : startZoom;
 
       const step = (now: number) => {
         const t = Math.min(1, (now - startTime) / duration);
@@ -805,7 +817,9 @@ export const WorldMap: React.FC<WorldMapProps> = ({
         const nextLon = ((startLon + deltaLon * eased + 540) % 360) - 180;
         const nextLat = startLat + deltaLat * eased;
         setRotation([nextLon, nextLat]);
-        setZoom(Number((startZoom + (targetZoom - startZoom) * eased).toFixed(3)));
+        if (typeof targetZoom === 'number') {
+          setZoom(Number((startZoom + (resolvedTargetZoom - startZoom) * eased).toFixed(3)));
+        }
         if (t < 1) {
           focusAnimRef.current = requestAnimationFrame(step);
         } else {
@@ -814,6 +828,45 @@ export const WorldMap: React.FC<WorldMapProps> = ({
       };
 
       focusAnimRef.current = requestAnimationFrame(step);
+    },
+    [zoom]
+  );
+
+  // Automatically center the 3D Globe on the visitor's detected country on initial load & location updates
+  useEffect(() => {
+    if (!visitorCountry || !visitorCoords) return;
+    if (lastAutoCenteredIsoRef.current === visitorCountry.iso3) return;
+
+    const isFirstCenter = lastAutoCenteredIsoRef.current === null;
+    lastAutoCenteredIsoRef.current = visitorCountry.iso3;
+
+    // Ensure the quick-summary pill is shown when location updates
+    setVisitorCardMode((prev) => (prev === 'expanded' ? 'expanded' : 'pill'));
+
+    if (viewMode === 'globe') {
+      if (isFirstCenter) {
+        // Snap cleanly to exact centroid (handles nations without override coordinates on mount)
+        const targetLon = -visitorCoords[0];
+        const targetLat = Math.max(-68, Math.min(68, -visitorCoords[1]));
+        setRotation([targetLon, targetLat]);
+      } else {
+        setIsAutoRotating(false);
+        animateGlobeToCoords(visitorCoords, Math.max(zoom, 1.15));
+      }
+    }
+  }, [visitorCountry, visitorCoords, viewMode, animateGlobeToCoords, zoom]);
+
+  const handleFocusMyCountry = useCallback(() => {
+    if (!visitorCountry || !visitorCoords) return;
+
+    setSelectedChokepoint(null);
+    setSelectedAirHub(null);
+    setSelectedLandCorridor(null);
+    setVisitorCardMode('expanded');
+    setIsAutoRotating(false);
+
+    if (viewMode === 'globe') {
+      animateGlobeToCoords(visitorCoords, Math.max(zoom, 1.4));
     } else {
       const pt = flatProjection(visitorCoords);
       if (pt) {
@@ -825,7 +878,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
         });
       }
     }
-  }, [visitorCountry, visitorCoords, viewMode, flatProjection, zoom]);
+  }, [visitorCountry, visitorCoords, viewMode, flatProjection, zoom, animateGlobeToCoords]);
 
   // Trigger smooth focus when requested from Top Bar's "Focus on Globe" action
   useEffect(() => {
@@ -835,10 +888,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     }
   }, [focusVisitorSignal, handleFocusMyCountry]);
 
-  // Dismiss Your Country spotlight card if user selects a chokepoint, air hub, or land corridor card
+  // Collapse expanded spotlight card if user opens a chokepoint, air hub, or land corridor card
   useEffect(() => {
     if (selectedChokepoint || selectedAirHub || selectedLandCorridor) {
-      setIsVisitorFocused(false);
+      setVisitorCardMode((prev) => (prev === 'expanded' ? 'pill' : prev));
     }
   }, [selectedChokepoint, selectedAirHub, selectedLandCorridor]);
 
@@ -896,10 +949,14 @@ export const WorldMap: React.FC<WorldMapProps> = ({
   };
 
   const handleReset = () => {
-    setZoom(1);
+    setZoom(viewMode === 'globe' ? 1.12 : 1);
     setPan({ x: 0, y: 0 });
-    setIsVisitorFocused(false);
-    setRotation(REGION_ROTATIONS[selectedRegion]);
+    setVisitorCardMode('pill');
+    if (selectedRegion === 'All' && visitorCoords) {
+      setRotation([-visitorCoords[0], Math.max(-68, Math.min(68, -visitorCoords[1]))]);
+    } else {
+      setRotation(REGION_ROTATIONS[selectedRegion]);
+    }
   };
 
   const getMetricRank = (c: ComputedCountry) => {
@@ -1058,10 +1115,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
             {visitorCountry && (
               <button
                 type="button"
-                aria-pressed={isVisitorFocused}
+                aria-pressed={visitorCardMode === 'expanded'}
                 onClick={handleFocusMyCountry}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  isVisitorFocused
+                  visitorCardMode === 'expanded'
                     ? 'bg-blue-700 dark:bg-blue-600 text-white border-blue-700 dark:border-blue-600'
                     : 'bg-blue-50/80 dark:bg-blue-950/50 text-blue-800 dark:text-blue-200 border-blue-200 dark:border-blue-800 hover:border-blue-500'
                 }`}
@@ -1527,6 +1584,16 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 <feMergeNode in="SourceGraphic" />
               </feMerge>
             </filter>
+
+            {/* Prominent luminous glow ring for the visitor's home country outline */}
+            <filter id="visitor-glow" x="-25%" y="-25%" width="150%" height="150%">
+              <feGaussianBlur stdDeviation="2.6" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
           </defs>
 
           <g
@@ -1595,9 +1662,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 matchesConflict &&
                 matchesCulturalHub;
               const isSelected = Boolean(country && selectedIso3 === country.iso3);
-              const isVisitorHighlighted = Boolean(
-                isVisitorFocused && country && country.iso3 === visitorIso3
-              );
+              const isVisitorHighlighted = Boolean(country && country.iso3 === visitorIso3);
               const isHovered = Boolean(country && hoveredCountry?.iso3 === country.iso3);
               const isAllianceMember = Boolean(country && allianceMemberSet?.has(country.iso3));
               const isCustomBlocMember = Boolean(
@@ -1630,8 +1695,8 @@ export const WorldMap: React.FC<WorldMapProps> = ({
 
               const strokeColor = isVisitorHighlighted
                 ? isDark
-                  ? '#60A5FA'
-                  : '#1D4ED8'
+                  ? '#FBBF24'
+                  : '#D97706'
                 : isSelected
                   ? isDark
                     ? '#F8FAFC'
@@ -1673,7 +1738,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                     : 1;
 
               const baseStrokeWidth = isVisitorHighlighted
-                ? 2.1
+                ? 2.2
                 : isSelected
                   ? 1.7
                   : isHovered
@@ -1697,9 +1762,8 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                   strokeOpacity={strokeOpacity}
                   strokeWidth={scaledStrokeWidth}
                   filter={
-                    (viewMode === 'globe' &&
-                      (isHovered || isSelected || isHighlightedCulturalHub)) ||
-                    isVisitorHighlighted
+                    viewMode === 'globe' &&
+                    (isHovered || isSelected || isHighlightedCulturalHub)
                       ? 'url(#border-glow)'
                       : undefined
                   }
@@ -1718,6 +1782,34 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 />
               );
             })}
+
+            {/* Persistent Glowing Highlight Ring / Outline for Visitor's Home Country */}
+            {visitorGeoFeature && (() => {
+              const visitorPath = activePathGenerator(visitorGeoFeature) || '';
+              if (!visitorPath) return null;
+              const factor = viewMode === 'flat' ? Math.sqrt(zoom) : 1;
+              return (
+                <g pointerEvents="none">
+                  <path
+                    d={visitorPath}
+                    fill="none"
+                    stroke={isDark ? '#FBBF24' : '#F59E0B'}
+                    strokeOpacity={isDark ? 0.85 : 0.72}
+                    strokeWidth={4.2 / factor}
+                    strokeLinejoin="round"
+                    filter="url(#visitor-glow)"
+                  />
+                  <path
+                    d={visitorPath}
+                    fill="none"
+                    stroke={isDark ? '#FEF3C7' : '#B45309'}
+                    strokeOpacity={0.98}
+                    strokeWidth={1.65 / factor}
+                    strokeLinejoin="round"
+                  />
+                </g>
+              );
+            })()}
 
             {/* Animated Maritime Shipping Lanes & Chokepoints Overlay */}
             {showTradeRoutes && (
@@ -1972,8 +2064,8 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 })}
               </g>
             )}
-            {/* Visitor "Your Country" Focus Pin Marker */}
-            {isVisitorFocused && visitorCountry && projectedVisitorPin && (
+            {/* Always-On Visitor "Your Country" Beacon Marker */}
+            {visitorCountry && projectedVisitorPin && (
               <g
                 transform={`translate(${projectedVisitorPin.x}, ${projectedVisitorPin.y})`}
                 className="cursor-pointer"
@@ -1983,28 +2075,28 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 }}
               >
                 <circle
-                  r={14 / (viewMode === 'flat' ? Math.sqrt(zoom) : 1)}
-                  fill="#2563EB"
-                  fillOpacity={0.22}
-                  filter="url(#border-glow)"
+                  r={13 / (viewMode === 'flat' ? Math.sqrt(zoom) : 1)}
+                  fill={isDark ? '#FBBF24' : '#F59E0B'}
+                  fillOpacity={0.24}
+                  filter="url(#visitor-glow)"
                 />
                 <circle
-                  r={8 / (viewMode === 'flat' ? Math.sqrt(zoom) : 1)}
+                  r={7.5 / (viewMode === 'flat' ? Math.sqrt(zoom) : 1)}
                   fill="none"
-                  stroke={isDark ? '#93C5FD' : '#1D4ED8'}
+                  stroke={isDark ? '#FDE68A' : '#D97706'}
                   strokeWidth={1.6 / (viewMode === 'flat' ? Math.sqrt(zoom) : 1)}
                 />
                 <circle
-                  r={4.2 / (viewMode === 'flat' ? Math.sqrt(zoom) : 1)}
-                  fill={isDark ? '#60A5FA' : '#1D4ED8'}
+                  r={3.8 / (viewMode === 'flat' ? Math.sqrt(zoom) : 1)}
+                  fill={isDark ? '#FBBF24' : '#D97706'}
                   stroke={isDark ? '#0F172A' : '#FFFFFF'}
                   strokeWidth={1.4 / (viewMode === 'flat' ? Math.sqrt(zoom) : 1)}
                 />
                 <text
-                  y={-12 / (viewMode === 'flat' ? Math.sqrt(zoom) : 1)}
+                  y={-11 / (viewMode === 'flat' ? Math.sqrt(zoom) : 1)}
                   textAnchor="middle"
-                  style={{ fontSize: `${9.5 / (viewMode === 'flat' ? Math.sqrt(zoom) : 1)}px` }}
-                  className="fill-blue-900 dark:fill-blue-200 font-bold pointer-events-none select-none"
+                  style={{ fontSize: `${9.2 / (viewMode === 'flat' ? Math.sqrt(zoom) : 1)}px` }}
+                  className="fill-amber-950 dark:fill-amber-200 font-bold pointer-events-none select-none"
                 >
                   {visitorCountry.name}
                 </text>
@@ -2013,23 +2105,82 @@ export const WorldMap: React.FC<WorldMapProps> = ({
           </g>
         </svg>
 
-        {/* Subtle 3D Interaction Hint */}
+        {/* Subtle Floating "Your Country: [Flag + Name]" Quick-Summary Pill (visible immediately on load) */}
+        {visitorCountry &&
+          visitorCardMode === 'pill' &&
+          !selectedChokepoint &&
+          !selectedAirHub &&
+          !selectedLandCorridor && (
+            <div className="absolute top-3.5 left-4 z-20 max-w-[calc(100%-2rem)] flex flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3 py-2 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-amber-300/90 dark:border-amber-500/50 rounded-xl shadow-md">
+              <button
+                type="button"
+                onClick={handleFocusMyCountry}
+                className="inline-flex items-center gap-1.5 text-left cursor-pointer group"
+                title={`Snap to ${visitorCountry.name} and view quick stats`}
+              >
+                <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 whitespace-nowrap">
+                  Your Country:
+                </span>
+                <span className="text-sm leading-none" aria-hidden="true">
+                  {iso2ToFlag(visitorCountry.iso2)}
+                </span>
+                <span className="text-xs font-bold text-slate-900 dark:text-slate-100 group-hover:text-blue-700 dark:group-hover:text-blue-400 transition-colors whitespace-nowrap">
+                  {visitorCountry.name}
+                </span>
+              </button>
+
+              <span className="hidden sm:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
+                |
+              </span>
+
+              <span className="hidden sm:inline text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                #{visitorCountry.ranks.overall} Power · {formatGdp(visitorCountry.gdpBillions)}
+              </span>
+
+              <div className="flex items-center gap-1.5 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => setVisitorCardMode('expanded')}
+                  className="px-2 py-0.5 text-[11px] font-semibold text-blue-800 dark:text-blue-200 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 hover:border-blue-500 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Quick Stats
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectCountry(visitorCountry)}
+                  className="px-2 py-0.5 text-[11px] font-semibold text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Dossier
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVisitorCardMode('hidden')}
+                  aria-label="Hide Your Country summary"
+                  className="p-0.5 text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+        {/* Subtle 3D Interaction Hint (shown when quick-summary pill is dismissed) */}
         {viewMode === 'globe' &&
           !selectedChokepoint &&
           !selectedAirHub &&
           !selectedLandCorridor &&
-          !isVisitorFocused && (
+          visitorCardMode === 'hidden' && (
             <div className="pointer-events-none absolute top-3.5 left-4 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 bg-white/85 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-700/80 rounded-md">
               Drag to rotate globe · Click any country for details
             </div>
           )}
 
-        {/* Quick "Your Country" Focused Stats Spotlight Card */}
-        {isVisitorFocused && visitorCountry && (
-          <div className="absolute top-4 left-4 z-20 w-[335px] max-w-[calc(100%-2rem)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-blue-200 dark:border-blue-800 rounded-xl p-4 shadow-xl">
+        {/* Expanded "Your Country" Focused Stats Spotlight Card */}
+        {visitorCardMode === 'expanded' && visitorCountry && (
+          <div className="absolute top-4 left-4 z-20 w-[335px] max-w-[calc(100%-2rem)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-amber-300 dark:border-amber-600/60 rounded-xl p-4 shadow-xl">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <div className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded border bg-blue-50 text-blue-800 border-blue-200 dark:bg-blue-950/60 dark:text-blue-200 dark:border-blue-800">
+                <div className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded border bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-800">
                   <MapPin className="w-3 h-3 shrink-0" />
                   <span>Your Country</span>
                 </div>
@@ -2047,11 +2198,12 @@ export const WorldMap: React.FC<WorldMapProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setIsVisitorFocused(false)}
-                aria-label="Dismiss Your Country spotlight"
-                className="p-1 text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded cursor-pointer shrink-0"
+                onClick={() => setVisitorCardMode('pill')}
+                aria-label="Minimize Your Country spotlight"
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md cursor-pointer shrink-0"
               >
-                <X className="w-4 h-4" />
+                <span>Close</span>
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
@@ -2128,9 +2280,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 type="button"
                 onClick={() => setSelectedLandCorridor(null)}
                 aria-label="Close rail and highway corridor card"
-                className="p-1 text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md cursor-pointer shrink-0"
               >
-                <X className="w-4 h-4" />
+                <span>Close</span>
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
@@ -2206,9 +2359,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 type="button"
                 onClick={() => setSelectedAirHub(null)}
                 aria-label="Close aviation hub card"
-                className="p-1 text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md cursor-pointer shrink-0"
               >
-                <X className="w-4 h-4" />
+                <span>Close</span>
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
@@ -2282,9 +2436,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 type="button"
                 onClick={() => setSelectedChokepoint(null)}
                 aria-label="Close chokepoint card"
-                className="p-1 text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md cursor-pointer shrink-0"
               >
-                <X className="w-4 h-4" />
+                <span>Close</span>
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 

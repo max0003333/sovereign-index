@@ -1,5 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Info, Moon, RotateCcw, SlidersHorizontal, Sun } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  Code2,
+  Download,
+  Globe2,
+  Info,
+  Moon,
+  RotateCcw,
+  SlidersHorizontal,
+  Sun,
+} from 'lucide-react';
 import { COUNTRIES, REGIONS } from './data/countries';
 import { ALLIANCE_MAP, ALLIANCES, computeAllianceStats } from './data/alliances';
 import {
@@ -31,6 +42,11 @@ import { AllianceBanner } from './components/AllianceBanner';
 import { AlliancesView } from './components/AlliancesView';
 import { DataDisclaimerModal } from './components/DataDisclaimerModal';
 import { MyLocationMenu } from './components/MyLocationMenu';
+import { ShareBar } from './components/ShareBar';
+import { TopRankingsSpotlight } from './components/TopRankingsSpotlight';
+import { EmbedRankingModal } from './components/EmbedRankingModal';
+import { EmbedRankingWidget } from './components/EmbedRankingWidget';
+import { RankingChartMetric } from './utils/shareAndChart';
 import {
   buildPersonalizedCompareIsos,
   clearManualVisitorOverride,
@@ -58,6 +74,32 @@ export default function App() {
   const [selectedCountryIso, setSelectedCountryIso] = useState<string | null>(null);
   const [showWeights, setShowWeights] = useState(false);
   const [showDisclaimer, setShowDisclaimer] = useState(false);
+  const [showEmbedModal, setShowEmbedModal] = useState(false);
+  const [spotlightMetric, setSpotlightMetric] = useState<RankingChartMetric>('overallStrength');
+  const [spotlightLimit, setSpotlightLimit] = useState<10 | 20>(10);
+
+  const embedConfig = useMemo(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('embed') !== 'ranking') return null;
+
+    const rawMetric = params.get('metric');
+    const validMetrics: RankingChartMetric[] = [
+      'overallStrength',
+      'gdpBillions',
+      'militaryScore',
+      'softPowerScore',
+      'perCapitaUsd',
+    ];
+    const metric: RankingChartMetric = validMetrics.includes(rawMetric as RankingChartMetric)
+      ? (rawMetric as RankingChartMetric)
+      : 'overallStrength';
+
+    const rawLimit = Number(params.get('limit'));
+    const limit: 5 | 10 | 20 = rawLimit === 5 || rawLimit === 20 ? rawLimit : 10;
+    const theme: 'light' | 'dark' = params.get('theme') === 'dark' ? 'dark' : 'light';
+    return { metric, limit, theme };
+  }, []);
 
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
@@ -135,13 +177,47 @@ export default function App() {
   const [isCustomBlocMapActive, setIsCustomBlocMapActive] = useState(false);
 
   useEffect(() => {
+    if (embedConfig) {
+      document.documentElement.classList.toggle('dark', embedConfig.theme === 'dark');
+      return;
+    }
     document.documentElement.classList.toggle('dark', isDark);
     try {
       localStorage.setItem('sovereign_theme', isDark ? 'dark' : 'light');
     } catch {
       // ignore
     }
-  }, [isDark]);
+  }, [isDark, embedConfig]);
+
+  // Hydrate absolute canonical, og:url, og:image, and twitter:image URLs for rich social previews
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const origin = window.location.origin;
+    const canonicalUrl = `${origin}${window.location.pathname}`;
+    const absoluteOgImage = `${origin}/og-image.jpg`;
+
+    const upsertMeta = (attr: 'property' | 'name', key: string, content: string) => {
+      let el = document.querySelector(`meta[${attr}="${key}"]`);
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attr, key);
+        document.head.appendChild(el);
+      }
+      el.setAttribute('content', content);
+    };
+
+    upsertMeta('property', 'og:url', canonicalUrl);
+    upsertMeta('property', 'og:image', absoluteOgImage);
+    upsertMeta('name', 'twitter:image', absoluteOgImage);
+
+    let canonical = document.querySelector('link[rel="canonical"]');
+    if (!canonical) {
+      canonical = document.createElement('link');
+      canonical.setAttribute('rel', 'canonical');
+      document.head.appendChild(canonical);
+    }
+    canonical.setAttribute('href', canonicalUrl);
+  }, []);
 
   useEffect(() => {
     try {
@@ -362,10 +438,19 @@ export default function App() {
     setCompareIsos(buildPersonalizedCompareIsos(detected.iso3, computedCountries));
   };
 
+  const scrollToGlobeSection = () => {
+    window.setTimeout(() => {
+      const el = document.getElementById('world-globe-section');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 50);
+  };
+
   const handleFocusMyCountryFromMenu = () => {
     setActiveView('atlas');
     setFocusVisitorSignal((s) => s + 1);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    scrollToGlobeSection();
   };
 
   const handleCompareMyCountryFromMap = () => {
@@ -390,7 +475,7 @@ export default function App() {
     setIsCustomBlocMapActive(false);
     setSelectedRegion('All');
     setActiveView('atlas');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    scrollToGlobeSection();
   };
 
   const handleHighlightCustomBlocOnMap = () => {
@@ -400,7 +485,7 @@ export default function App() {
     setSelectedInfluence('All');
     setIsCustomBlocMapActive(true);
     setActiveView('atlas');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    scrollToGlobeSection();
   };
 
   const handleCompareMembers = (isos: string[]) => {
@@ -409,6 +494,28 @@ export default function App() {
     setActiveView('compare');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  const visitorCountry = useMemo(
+    () => computedCountries.find((c) => c.iso3 === visitorLocation.iso3) ?? null,
+    [computedCountries, visitorLocation.iso3]
+  );
+
+  const handleScrollToGlobe = () => {
+    setActiveView('atlas');
+    scrollToGlobeSection();
+  };
+
+  // Standalone embeddable ranking widget mode (?embed=ranking&metric=...&limit=...&theme=...)
+  if (embedConfig) {
+    return (
+      <EmbedRankingWidget
+        countries={computedCountries}
+        initialMetric={embedConfig.metric}
+        limit={embedConfig.limit}
+        theme={embedConfig.theme}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
@@ -505,173 +612,337 @@ export default function App() {
           })}
         </nav>
 
-        {/* Editorial Title & Workspace Controls */}
-        <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
-          <div className="max-w-2xl">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-              Global Economic, Military & Soft Power Atlas
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
-              Explore nominal GDP, per capita income, detailed military forces, global alliances, and soft power influence archetypes across all {computedCountries.length} sovereign nations.
-            </p>
-          </div>
+        {/* Hero Section (Visible on World Map Section) */}
+        {activeView === 'atlas' ? (
+          <section
+            aria-label="Sovereign Index overview"
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-4"
+          >
+            <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
+              <div className="max-w-3xl">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                  197 Sovereign Nations · Live 3D Globe &amp; Comparative Atlas
+                </div>
+                <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100 leading-tight">
+                  Compare countries by GDP + Military + Soft Power in one place
+                </h1>
+                <p className="text-sm text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
+                  Explore economic output, defense capability, cultural reach, trade corridors, natural resources, and alliances side-by-side.
+                </p>
+              </div>
 
-          {/* Workspace Toolbar: Region Filter, Alliance Filter, Formula Weights, Theme Toggle */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <select
-              value={selectedRegion}
-              onChange={(e) => setSelectedRegion(e.target.value as Region | 'All')}
-              aria-label="Global region scope"
-              className="px-3 py-2 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600/30 cursor-pointer"
-            >
-              <option value="All">All Regions</option>
-              {REGIONS.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
+              {/* Primary CTAs */}
+              <div className="flex flex-wrap items-center gap-2 shrink-0 lg:pt-1">
+                <button
+                  type="button"
+                  onClick={handleCompareMyCountryFromMap}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                  {visitorCountry
+                    ? `Compare ${visitorCountry.name} vs. Top Powers`
+                    : 'Compare Countries'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleScrollToGlobe}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Globe2 className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
+                  Explore 3D Globe
+                </button>
+              </div>
+            </div>
 
-            <select
-              value={selectedAlliance}
-              onChange={(e) => handleSelectOfficialAlliance(e.target.value as AllianceId | 'All')}
-              aria-label="Global alliance scope"
-              className="px-3 py-2 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600/30 cursor-pointer"
-            >
-              <option value="All">All Alliances</option>
-              {ALLIANCES.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.shortName} ({a.members.length})
-                </option>
-              ))}
-            </select>
+            {/* Share Bar + Workspace Filter & Theme Strip */}
+            <div className="pt-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <ShareBar compact />
+                <button
+                  type="button"
+                  onClick={() => setShowEmbedModal(true)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Code2 className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
+                  Embed / Copy Chart
+                </button>
+              </div>
 
-            {hasActiveFilters && (
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={selectedRegion}
+                  onChange={(e) => setSelectedRegion(e.target.value as Region | 'All')}
+                  aria-label="Global region scope"
+                  className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600/30 cursor-pointer"
+                >
+                  <option value="All">All Regions</option>
+                  {REGIONS.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={selectedAlliance}
+                  onChange={(e) => handleSelectOfficialAlliance(e.target.value as AllianceId | 'All')}
+                  aria-label="Global alliance scope"
+                  className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600/30 cursor-pointer"
+                >
+                  <option value="All">All Alliances</option>
+                  {ALLIANCES.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.shortName} ({a.members.length})
+                    </option>
+                  ))}
+                </select>
+
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={handleResetAllFilters}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Reset ({summaryKpis.count}/{summaryKpis.totalCount})
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setShowWeights((s) => !s)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    showWeights
+                      ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
+                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  Formula
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsDark((d) => !d)}
+                  aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                  {isDark ? 'Light' : 'Dark'}
+                </button>
+              </div>
+            </div>
+          </section>
+        ) : (
+          /* Compact Sub-View Bar with Prominent Back to World Map Button */
+          <section
+            aria-label="Section controls"
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3"
+          >
+            <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={handleResetAllFilters}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={() => {
+                  setActiveView('atlas');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Reset Filters ({summaryKpis.count}/{summaryKpis.totalCount})
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Back to World Map
               </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setShowWeights((s) => !s)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                showWeights
-                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
-                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              Strength Formula
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsDark((d) => !d)}
-              aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-              {isDark ? 'Light' : 'Dark'}
-            </button>
-          </div>
-        </div>
-
-        {/* Collapsible Strength Formula Customizer */}
-        {showWeights && <WeightAdjuster weights={weights} onChange={setWeights} />}
-
-        {/* Full-Width 4-Column Summary KPI Strip */}
-        <section
-          aria-label="Global summary indicators"
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-px bg-slate-200 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden"
-        >
-          <div className="bg-white dark:bg-slate-900 p-5">
-            <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              Combined Nominal GDP ({summaryKpis.scopeLabel})
+              <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                {activeView === 'rankings'
+                  ? `All ${computedCountries.length} Nations Rankings`
+                  : activeView === 'alliances'
+                    ? 'Global Alliances & Custom Bloc Simulator'
+                    : activeView === 'matrix'
+                      ? 'Global Influence Matrix'
+                      : 'Side-by-Side Country Comparator'}
+              </h1>
             </div>
-            <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-              {formatGdp(summaryKpis.totalGdp)}
-            </div>
-            <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2">
-              <span>
-                {hasActiveFilters
-                  ? `Filtered: ${summaryKpis.count} of ${summaryKpis.totalCount} nations`
-                  : `Across all ${summaryKpis.totalCount} sovereign nations`}
-              </span>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={selectedRegion}
+                onChange={(e) => setSelectedRegion(e.target.value as Region | 'All')}
+                aria-label="Global region scope"
+                className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600/30 cursor-pointer"
+              >
+                <option value="All">All Regions</option>
+                {REGIONS.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={selectedAlliance}
+                onChange={(e) => handleSelectOfficialAlliance(e.target.value as AllianceId | 'All')}
+                aria-label="Global alliance scope"
+                className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600/30 cursor-pointer"
+              >
+                <option value="All">All Alliances</option>
+                {ALLIANCES.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.shortName} ({a.members.length})
+                  </option>
+                ))}
+              </select>
+
               {hasActiveFilters && (
                 <button
                   type="button"
                   onClick={handleResetAllFilters}
-                  className="text-blue-700 dark:text-blue-400 hover:underline font-medium shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  Show all
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Reset ({summaryKpis.count}/{summaryKpis.totalCount})
                 </button>
               )}
-            </div>
-          </div>
 
-          <div className="bg-white dark:bg-slate-900 p-5">
-            <div className="text-xs text-slate-500 dark:text-slate-400">
-              Aggregate Defense Expenditure
-            </div>
-            <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-              {formatBudget(summaryKpis.totalDefense)}
-            </div>
-            <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Annual military & security budgets
-            </div>
-          </div>
+              <button
+                type="button"
+                onClick={() => setShowWeights((s) => !s)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  showWeights
+                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                Formula
+              </button>
 
-          <div className="bg-white dark:bg-slate-900 p-5">
-            <div className="text-xs text-slate-500 dark:text-slate-400">
-              Weighted Per Capita Output
+              <button
+                type="button"
+                onClick={() => setIsDark((d) => !d)}
+                aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                {isDark ? 'Light' : 'Dark'}
+              </button>
             </div>
-            <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-              {formatPerCapita(summaryKpis.weightedPerCapita)}
-            </div>
-            <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Population-weighted nominal average
-            </div>
-          </div>
+          </section>
+        )}
 
-          <div className="bg-white dark:bg-slate-900 p-5">
-            <div className="text-xs text-slate-500 dark:text-slate-400">
-              Top Composite Power
-            </div>
-            {summaryKpis.topPower ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => handleSelectCountry(summaryKpis.topPower!)}
-                  className="mt-1.5 flex items-center gap-2 text-2xl font-bold text-slate-900 dark:text-slate-100 hover:text-blue-700 dark:hover:text-blue-400 transition-colors cursor-pointer text-left truncate max-w-full"
-                >
-                  <span aria-hidden="true">{iso2ToFlag(summaryKpis.topPower.iso2)}</span>
-                  <span className="truncate">{summaryKpis.topPower.name}</span>
-                </button>
-                <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                  Strength {summaryKpis.topPower.overallStrength.toFixed(1)} · Soft Power{' '}
-                  {summaryKpis.topPower.softPowerScore.toFixed(1)}
-                </div>
-              </>
-            ) : (
-              <div className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                No nations match the current combination of filters.{' '}
-                <button
-                  type="button"
-                  onClick={handleResetAllFilters}
-                  className="text-blue-700 dark:text-blue-400 underline cursor-pointer"
-                >
-                  Reset filters
-                </button>
+        {/* Collapsible Strength Formula Customizer */}
+        {showWeights && <WeightAdjuster weights={weights} onChange={setWeights} />}
+
+        {/* Above-the-Fold Top 10 / Top 20 Rankings Spotlight on Homepage */}
+        {activeView === 'atlas' && (
+          <TopRankingsSpotlight
+            countries={scopedCountries}
+            totalCountryCount={computedCountries.length}
+            scopeLabel={summaryKpis.scopeLabel}
+            metric={spotlightMetric}
+            onMetricChange={setSpotlightMetric}
+            limit={spotlightLimit}
+            onLimitChange={setSpotlightLimit}
+            compareIsos={compareIsos}
+            onToggleCompare={handleToggleCompare}
+            onSelectCountry={handleSelectCountry}
+            onViewAllClick={() => {
+              setActiveView('rankings');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenEmbedModal={() => setShowEmbedModal(true)}
+            visitorIso3={visitorLocation.iso3}
+            isDark={isDark}
+          />
+        )}
+
+        {/* Full-Width 4-Column Summary KPI Strip (World Map view only) */}
+        {activeView === 'atlas' && (
+          <section
+            aria-label="Global summary indicators"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-px bg-slate-200 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden"
+          >
+            <div className="bg-white dark:bg-slate-900 p-5">
+              <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                Combined Nominal GDP ({summaryKpis.scopeLabel})
               </div>
-            )}
-          </div>
-        </section>
+              <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                {formatGdp(summaryKpis.totalGdp)}
+              </div>
+              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2">
+                <span>
+                  {hasActiveFilters
+                    ? `Filtered: ${summaryKpis.count} of ${summaryKpis.totalCount} nations`
+                    : `Across all ${summaryKpis.totalCount} sovereign nations`}
+                </span>
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={handleResetAllFilters}
+                    className="text-blue-700 dark:text-blue-400 hover:underline font-medium shrink-0 cursor-pointer"
+                  >
+                    Show all
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-slate-900 p-5">
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                Aggregate Defense Expenditure
+              </div>
+              <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                {formatBudget(summaryKpis.totalDefense)}
+              </div>
+              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Annual military & security budgets
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-slate-900 p-5">
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                Weighted Per Capita Output
+              </div>
+              <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                {formatPerCapita(summaryKpis.weightedPerCapita)}
+              </div>
+              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Population-weighted nominal average
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-slate-900 p-5">
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                Top Composite Power
+              </div>
+              {summaryKpis.topPower ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectCountry(summaryKpis.topPower!)}
+                    className="mt-1.5 flex items-center gap-2 text-2xl font-bold text-slate-900 dark:text-slate-100 hover:text-blue-700 dark:hover:text-blue-400 transition-colors cursor-pointer text-left truncate max-w-full"
+                  >
+                    <span aria-hidden="true">{iso2ToFlag(summaryKpis.topPower.iso2)}</span>
+                    <span className="truncate">{summaryKpis.topPower.name}</span>
+                  </button>
+                  <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                    Strength {summaryKpis.topPower.overallStrength.toFixed(1)} · Soft Power{' '}
+                    {summaryKpis.topPower.softPowerScore.toFixed(1)}
+                  </div>
+                </>
+              ) : (
+                <div className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                  No nations match the current combination of filters.{' '}
+                  <button
+                    type="button"
+                    onClick={handleResetAllFilters}
+                    className="text-blue-700 dark:text-blue-400 underline cursor-pointer"
+                  >
+                    Reset filters
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
 
         {/* Active Alliance Aggregate Banner (visible on World Map & Rankings when a bloc is selected) */}
         {activeAllianceStats && (activeView === 'atlas' || activeView === 'rankings') && (
@@ -686,30 +957,32 @@ export default function App() {
         {/* Active View Content */}
         {activeView === 'atlas' && (
           <div className="space-y-8">
-            <WorldMap
-              countries={computedCountries}
-              activeMetric={mapMetric}
-              onMetricChange={setMapMetric}
-              selectedRegion={selectedRegion}
-              selectedAlliance={selectedAlliance}
-              onAllianceChange={handleSelectOfficialAlliance}
-              customBloc={
-                isCustomBlocMapActive && customBlocIsos.length >= 2
-                  ? { name: customBlocName.trim() || 'Custom Coalition', members: customBlocIsos }
-                  : null
-              }
-              onClearCustomBloc={() => setIsCustomBlocMapActive(false)}
-              selectedConflict={selectedConflict}
-              onConflictChange={setSelectedConflict}
-              selectedInfluence={selectedInfluence}
-              onInfluenceToggle={setSelectedInfluence}
-              selectedIso3={selectedCountryIso}
-              onSelectCountry={handleSelectCountry}
-              visitorIso3={visitorLocation.iso3}
-              focusVisitorSignal={focusVisitorSignal}
-              onCompareMyCountry={handleCompareMyCountryFromMap}
-              isDark={isDark}
-            />
+            <div id="world-globe-section" className="scroll-mt-20">
+              <WorldMap
+                countries={computedCountries}
+                activeMetric={mapMetric}
+                onMetricChange={setMapMetric}
+                selectedRegion={selectedRegion}
+                selectedAlliance={selectedAlliance}
+                onAllianceChange={handleSelectOfficialAlliance}
+                customBloc={
+                  isCustomBlocMapActive && customBlocIsos.length >= 2
+                    ? { name: customBlocName.trim() || 'Custom Coalition', members: customBlocIsos }
+                    : null
+                }
+                onClearCustomBloc={() => setIsCustomBlocMapActive(false)}
+                selectedConflict={selectedConflict}
+                onConflictChange={setSelectedConflict}
+                selectedInfluence={selectedInfluence}
+                onInfluenceToggle={setSelectedInfluence}
+                selectedIso3={selectedCountryIso}
+                onSelectCountry={handleSelectCountry}
+                visitorIso3={visitorLocation.iso3}
+                focusVisitorSignal={focusVisitorSignal}
+                onCompareMyCountry={handleCompareMyCountryFromMap}
+                isDark={isDark}
+              />
+            </div>
 
             {/* 4-Column Dimension Leaderboards */}
             <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-px bg-slate-200 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
@@ -757,28 +1030,6 @@ export default function App() {
                 </div>
               ))}
             </section>
-
-            {/* Quick Rankings Preview */}
-            <RankingsTable
-              countries={computedCountries}
-              selectedRegion={selectedRegion}
-              onRegionChange={setSelectedRegion}
-              selectedAlliance={selectedAlliance}
-              onAllianceChange={setSelectedAlliance}
-              selectedConflict={selectedConflict}
-              onConflictChange={setSelectedConflict}
-              selectedInfluence={selectedInfluence}
-              onInfluenceChange={setSelectedInfluence}
-              compareIsos={compareIsos}
-              onToggleCompare={handleToggleCompare}
-              onSelectCountry={handleSelectCountry}
-              selectedIso3={selectedCountryIso}
-              compactLimit={20}
-              onViewAllClick={() => {
-                setActiveView('rankings');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-            />
           </div>
         )}
 
@@ -937,6 +1188,34 @@ export default function App() {
         isOpen={showDisclaimer}
         onClose={() => setShowDisclaimer(false)}
         totalCountries={computedCountries.length}
+      />
+
+      {/* Floating Phone & Tablet Exit Button to return to World Map from any sub-view */}
+      {activeView !== 'atlas' && !selectedCountry && !showDisclaimer && !showEmbedModal && (
+        <div className="lg:hidden fixed bottom-4 left-4 z-40">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveView('atlas');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-slate-900 dark:bg-slate-100 dark:text-slate-900 rounded-xl shadow-lg border border-slate-700 dark:border-slate-300 active:scale-95 transition-transform whitespace-nowrap cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4 shrink-0" />
+            Back to World Map
+          </button>
+        </div>
+      )}
+
+      {/* Embed Ranking & Copy Chart Modal */}
+      <EmbedRankingModal
+        isOpen={showEmbedModal}
+        onClose={() => setShowEmbedModal(false)}
+        countries={scopedCountries.length > 0 ? scopedCountries : computedCountries}
+        initialMetric={spotlightMetric}
+        initialLimit={spotlightLimit}
+        isDarkApp={isDark}
+        scopeLabel={summaryKpis.scopeLabel}
       />
     </div>
   );
