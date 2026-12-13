@@ -52,7 +52,6 @@ import {
   TradeChokepoint,
 } from '../types';
 import {
-  formatCount,
   formatGdp,
   formatPerCapita,
   getConflictBadgeClasses,
@@ -60,7 +59,7 @@ import {
   iso2ToFlag,
 } from '../utils/metrics';
 import { INFLUENCE_TYPES } from '../data/countries';
-import { ALLIANCE_MAP, ALLIANCES, getCountryAlliances } from '../data/alliances';
+import { ALLIANCE_MAP, ALLIANCES } from '../data/alliances';
 import { CONFLICT_COLORS, CONFLICT_STATUSES } from '../data/countryProfiles';
 import { MARITIME_ROUTES, TRADE_CHOKEPOINTS } from '../data/tradeData';
 import {
@@ -78,14 +77,11 @@ import {
   DEMOGRAPHIC_SUBMETRICS,
   formatDemographicValue,
   getDemographicNumericValue,
-  getLgbtqBadgeClasses,
   LGBTQ_STATUS_COLORS,
   LGBTQ_STATUSES,
 } from '../data/demographicsData';
 import {
   formatSpaceTechValue,
-  getCyberBadgeClasses,
-  getSpaceBadgeClasses,
   getSpaceTechNumericValue,
   SPACE_TECH_SUBMETRICS,
   SPACE_TIER_COLORS,
@@ -96,7 +92,6 @@ import {
   getResourceNumericValue,
   RESOURCE_META,
 } from '../data/resourcesAndTrends';
-import { formatVisitors } from '../data/softPowerData';
 import { MICROSTATE_COORDS } from '../utils/visitorLocation';
 import { applyLocaleMapBoundaries } from '../utils/regionalMapBoundaries';
 
@@ -402,8 +397,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
   const [selectedAirHub, setSelectedAirHub] = useState<AviationHub | null>(null);
   const [showLandRoutes, setShowLandRoutes] = useState(false);
   const [selectedLandCorridor, setSelectedLandCorridor] = useState<LandCorridor | null>(null);
-  const [visitorCardMode, setVisitorCardMode] = useState<'pill' | 'expanded' | 'hidden'>('pill');
-  const [mousePos, setMousePos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [visitorCardMode, setVisitorCardMode] = useState<'expanded' | 'hidden'>('hidden');
   const [zoom, setZoom] = useState(1.12);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [rotation, setRotation] = useState<[number, number]>(() => {
@@ -840,9 +834,6 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     const isFirstCenter = lastAutoCenteredIsoRef.current === null;
     lastAutoCenteredIsoRef.current = visitorCountry.iso3;
 
-    // Ensure the quick-summary pill is shown when location updates
-    setVisitorCardMode((prev) => (prev === 'expanded' ? 'expanded' : 'pill'));
-
     if (viewMode === 'globe') {
       if (isFirstCenter) {
         // Snap cleanly to exact centroid (handles nations without override coordinates on mount)
@@ -888,10 +879,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     }
   }, [focusVisitorSignal, handleFocusMyCountry]);
 
-  // Collapse expanded spotlight card if user opens a chokepoint, air hub, or land corridor card
+  // Close spotlight card if user opens a chokepoint, air hub, or land corridor card
   useEffect(() => {
     if (selectedChokepoint || selectedAirHub || selectedLandCorridor) {
-      setVisitorCardMode((prev) => (prev === 'expanded' ? 'pill' : prev));
+      setVisitorCardMode('hidden');
     }
   }, [selectedChokepoint, selectedAirHub, selectedLandCorridor]);
 
@@ -907,11 +898,6 @@ export const WorldMap: React.FC<WorldMapProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    setMousePos({
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-    });
     if (!isDragging) return;
 
     const dx = e.clientX - dragStartRef.current.x;
@@ -951,49 +937,11 @@ export const WorldMap: React.FC<WorldMapProps> = ({
   const handleReset = () => {
     setZoom(viewMode === 'globe' ? 1.12 : 1);
     setPan({ x: 0, y: 0 });
-    setVisitorCardMode('pill');
+    setVisitorCardMode('hidden');
     if (selectedRegion === 'All' && visitorCoords) {
       setRotation([-visitorCoords[0], Math.max(-68, Math.min(68, -visitorCoords[1]))]);
     } else {
       setRotation(REGION_ROTATIONS[selectedRegion]);
-    }
-  };
-
-  const getMetricRank = (c: ComputedCountry) => {
-    switch (activeMetric) {
-      case 'gdpBillions':
-        return `#${c.ranks.gdp} in Economy (GDP)`;
-      case 'militaryScore':
-        return `#${c.ranks.military} in Military`;
-      case 'perCapitaUsd':
-        return `#${c.ranks.perCapita} in Income/Person`;
-      case 'softPowerScore':
-        return `#${c.ranks.softPower} in Soft Power`;
-      case 'conflictStatus':
-        return `Peace Rank #${c.livingStandards.peaceSafetyRank}`;
-      case 'resources': {
-        const rk = resourceRankMap.get(c.iso3);
-        return rk ? `#${rk} in ${RESOURCE_META[activeResource].label}` : 'Minimal Reserves';
-      }
-      case 'demographics': {
-        if (activeDemoMetric === 'lgbtqEquality') {
-          return `#${c.demographics.lgbtqEqualityRank} Equality Index`;
-        }
-        const rk = demoRankMap.get(c.iso3);
-        return rk ? `#${rk} in ${DEMOGRAPHIC_SUBMETRICS[activeDemoMetric].shortLabel}` : '';
-      }
-      case 'spaceTech': {
-        if (activeSpaceTechMetric === 'aiTechScore') {
-          return `#${c.spaceTech.aiTechRank} AI & Tech`;
-        }
-        if (activeSpaceTechMetric === 'spaceStatus') {
-          return c.spaceTech.spaceStatus;
-        }
-        const rk = spaceTechRankMap.get(c.iso3);
-        return rk ? `#${rk} in ${SPACE_TECH_SUBMETRICS[activeSpaceTechMetric].shortLabel}` : '';
-      }
-      default:
-        return `#${c.ranks.overall} Overall Power`;
     }
   };
 
@@ -1063,8 +1011,8 @@ export const WorldMap: React.FC<WorldMapProps> = ({
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {viewMode === 'globe'
-                ? 'Drag to spin the Earth, hover any nation for quick facts, and click to open its full dossier.'
-                : 'Hover any nation for plain-English stats, or click to explore its complete profile.'}
+                ? 'Drag to spin the Earth and click or tap any nation to open its full dossier.'
+                : 'Click or tap any nation to explore its complete geopolitical and economic profile.'}
             </p>
           </div>
 
@@ -2105,77 +2053,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
           </g>
         </svg>
 
-        {/* Subtle Floating "Your Country: [Flag + Name]" Quick-Summary Pill (visible immediately on load) */}
-        {visitorCountry &&
-          visitorCardMode === 'pill' &&
-          !selectedChokepoint &&
-          !selectedAirHub &&
-          !selectedLandCorridor && (
-            <div className="absolute top-3.5 left-4 z-20 max-w-[calc(100%-2rem)] flex flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3 py-2 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-amber-300/90 dark:border-amber-500/50 rounded-xl shadow-md">
-              <button
-                type="button"
-                onClick={handleFocusMyCountry}
-                className="inline-flex items-center gap-1.5 text-left cursor-pointer group"
-                title={`Snap to ${visitorCountry.name} and view quick stats`}
-              >
-                <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 whitespace-nowrap">
-                  Your Country:
-                </span>
-                <span className="text-sm leading-none" aria-hidden="true">
-                  {iso2ToFlag(visitorCountry.iso2)}
-                </span>
-                <span className="text-xs font-bold text-slate-900 dark:text-slate-100 group-hover:text-blue-700 dark:group-hover:text-blue-400 transition-colors whitespace-nowrap">
-                  {visitorCountry.name}
-                </span>
-              </button>
-
-              <span className="hidden sm:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
-                |
-              </span>
-
-              <span className="hidden sm:inline text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                #{visitorCountry.ranks.overall} Power · {formatGdp(visitorCountry.gdpBillions)}
-              </span>
-
-              <div className="flex items-center gap-1.5 ml-auto">
-                <button
-                  type="button"
-                  onClick={() => setVisitorCardMode('expanded')}
-                  className="px-2 py-0.5 text-[11px] font-semibold text-blue-800 dark:text-blue-200 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 hover:border-blue-500 rounded-md transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  Quick Stats
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSelectCountry(visitorCountry)}
-                  className="px-2 py-0.5 text-[11px] font-semibold text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  Dossier
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setVisitorCardMode('hidden')}
-                  aria-label="Hide Your Country summary"
-                  className="p-0.5 text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          )}
-
-        {/* Subtle 3D Interaction Hint (shown when quick-summary pill is dismissed) */}
-        {viewMode === 'globe' &&
-          !selectedChokepoint &&
-          !selectedAirHub &&
-          !selectedLandCorridor &&
-          visitorCardMode === 'hidden' && (
-            <div className="pointer-events-none absolute top-3.5 left-4 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 bg-white/85 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-700/80 rounded-md">
-              Drag to rotate globe · Click any country for details
-            </div>
-          )}
-
-        {/* Expanded "Your Country" Focused Stats Spotlight Card */}
+        {/* Click-Triggered "Your Country" Spotlight Card (opens only when user clicks Focus My Country) */}
         {visitorCardMode === 'expanded' && visitorCountry && (
           <div className="absolute top-4 left-4 z-20 w-[335px] max-w-[calc(100%-2rem)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-amber-300 dark:border-amber-600/60 rounded-xl p-4 shadow-xl">
             <div className="flex items-start justify-between gap-2">
@@ -2198,8 +2076,8 @@ export const WorldMap: React.FC<WorldMapProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setVisitorCardMode('pill')}
-                aria-label="Minimize Your Country spotlight"
+                onClick={() => setVisitorCardMode('hidden')}
+                aria-label="Close Your Country spotlight"
                 className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md cursor-pointer shrink-0"
               >
                 <span>Close</span>
@@ -2527,252 +2405,6 @@ export const WorldMap: React.FC<WorldMapProps> = ({
           </button>
         </div>
 
-        {/* Beginner-Friendly Hover Tooltip */}
-        {hoveredCountry && (
-          <div
-            className="pointer-events-none absolute z-20 w-76 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-slate-200 dark:border-slate-700 rounded-lg p-3.5 shadow-lg"
-            style={{
-              left: Math.min(Math.max(12, mousePos.x + 14), 640),
-              top: Math.max(12, mousePos.y - 148),
-            }}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="text-base leading-none" aria-hidden="true">
-                  {iso2ToFlag(hoveredCountry.iso2)}
-                </span>
-                <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                  {hoveredCountry.name}
-                </span>
-              </div>
-              <span className="text-[11px] font-mono tabular-nums text-blue-700 dark:text-blue-400 font-semibold shrink-0">
-                {getMetricRank(hoveredCountry)}
-              </span>
-            </div>
-
-            <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 flex items-center justify-between gap-2">
-              <span className="truncate">{hoveredCountry.influenceType}</span>
-              <span
-                className={`px-1.5 py-0.5 text-[10px] font-medium rounded border shrink-0 ${getConflictBadgeClasses(
-                  hoveredCountry.leadership.conflictStatus
-                )}`}
-              >
-                {hoveredCountry.leadership.conflictStatus}
-              </span>
-            </div>
-
-            {hoveredCountry.softPowerBreakdown.isCulturalCinemaHub && (
-              <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded border bg-violet-50 text-violet-800 border-violet-200 dark:bg-violet-950/60 dark:text-violet-300 dark:border-violet-800">
-                <Film className="w-3 h-3 shrink-0" />
-                <span>
-                  Cultural &amp; Cinema Hub
-                  {hoveredCountry.softPowerBreakdown.hubLabel
-                    ? ` · ${hoveredCountry.softPowerBreakdown.hubLabel.replace(' Hub', '')}`
-                    : ''}
-                </span>
-              </div>
-            )}
-
-            {(() => {
-              const blocs = getCountryAlliances(hoveredCountry.iso3);
-              if (blocs.length === 0) return null;
-              return (
-                <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 truncate">
-                  Alliances: {blocs.map((b) => b.shortName).join(' · ')}
-                </div>
-              );
-            })()}
-
-            {activeMetric === 'resources' ? (
-              <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
-                <div>
-                  <div className="text-slate-500 dark:text-slate-400">
-                    {RESOURCE_META[activeResource].label}
-                  </div>
-                  <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                    {formatResourceValue(hoveredCountry.resources, activeResource)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-slate-500 dark:text-slate-400">Energy Status</div>
-                  <div className="font-medium text-slate-900 dark:text-slate-100">
-                    {hoveredCountry.resources.energyIndependence}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-slate-500 dark:text-slate-400">Crude Oil</div>
-                  <div className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                    {formatResourceValue(hoveredCountry.resources, 'oil')}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-slate-500 dark:text-slate-400">Natural Gas</div>
-                  <div className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                    {formatResourceValue(hoveredCountry.resources, 'gas')}
-                  </div>
-                </div>
-              </div>
-            ) : activeMetric === 'spaceTech' ? (
-              <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800 space-y-2 text-xs">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span
-                    className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border ${getSpaceBadgeClasses(
-                      hoveredCountry.spaceTech.spaceStatus
-                    )}`}
-                  >
-                    {hoveredCountry.spaceTech.spaceStatus}
-                  </span>
-                  {hoveredCountry.spaceTech.isSemiconductorHub && (
-                    <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded border bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
-                      Semiconductor Hub
-                    </span>
-                  )}
-                </div>
-                <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
-                  Agency: <strong className="text-slate-900 dark:text-slate-100">{hoveredCountry.spaceTech.spaceAgency}</strong>
-                </div>
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
-                  <div>
-                    <div className="text-slate-500 dark:text-slate-400">Active Satellites</div>
-                    <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                      {formatCount(hoveredCountry.spaceTech.activeSatellites)}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500 dark:text-slate-400">AI &amp; Tech Score</div>
-                    <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                      {hoveredCountry.spaceTech.aiTechScore} / 100
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500 dark:text-slate-400">Cyber Warfare</div>
-                    <div className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                      {hoveredCountry.spaceTech.cyberCapabilityScore} / 100
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500 dark:text-slate-400">Crewed / Deep Space</div>
-                    <div className="font-medium text-slate-900 dark:text-slate-100">
-                      {hoveredCountry.spaceTech.hasHumanSpaceflight
-                        ? 'Human + Deep'
-                        : hoveredCountry.spaceTech.hasLunarMarsMissions
-                          ? 'Lunar / Mars'
-                          : 'Earth Orbit'}
-                    </div>
-                  </div>
-                </div>
-                <div className="pt-1 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
-                  <span
-                    className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border truncate ${getCyberBadgeClasses(
-                      hoveredCountry.spaceTech.cyberTier
-                    )}`}
-                  >
-                    {hoveredCountry.spaceTech.cyberTier}
-                  </span>
-                </div>
-              </div>
-            ) : activeMetric === 'demographics' ? (
-              <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800 space-y-2 text-xs">
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
-                  <div>
-                    <div className="text-slate-500 dark:text-slate-400">Median Age</div>
-                    <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                      {hoveredCountry.demographics.medianAge.toFixed(1)} yrs
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500 dark:text-slate-400">Single Adults (Est.)</div>
-                    <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                      {hoveredCountry.demographics.singleAdultPct.toFixed(1)}%
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500 dark:text-slate-400">Male / Female</div>
-                    <div className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                      {hoveredCountry.demographics.malePct.toFixed(0)}% / {hoveredCountry.demographics.femalePct.toFixed(0)}%
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500 dark:text-slate-400">Urban Share</div>
-                    <div className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                      {hoveredCountry.demographics.urbanPct}% urban
-                    </div>
-                  </div>
-                </div>
-                <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
-                  <span
-                    className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border truncate ${getLgbtqBadgeClasses(
-                      hoveredCountry.demographics.lgbtqLegalStatus
-                    )}`}
-                  >
-                    {hoveredCountry.demographics.lgbtqLegalStatus}
-                  </span>
-                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
-                    Rank #{hoveredCountry.demographics.lgbtqEqualityRank}
-                  </span>
-                </div>
-              </div>
-            ) : activeMetric === 'softPowerScore' ? (
-              <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
-                <div>
-                  <div className="text-slate-500 dark:text-slate-400">Cinema &amp; Media</div>
-                  <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                    {hoveredCountry.softPowerBreakdown.cinemaEntertainment.score} / 100
-                  </div>
-                </div>
-                <div>
-                  <div className="text-slate-500 dark:text-slate-400">Music &amp; Pop</div>
-                  <div className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                    {hoveredCountry.softPowerBreakdown.musicPopCulture.score} / 100
-                  </div>
-                </div>
-                <div>
-                  <div className="text-slate-500 dark:text-slate-400">Global Sports</div>
-                  <div className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                    {hoveredCountry.softPowerBreakdown.globalSports.score} / 100
-                  </div>
-                </div>
-                <div>
-                  <div className="text-slate-500 dark:text-slate-400">Annual Tourists</div>
-                  <div className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                    {formatVisitors(hoveredCountry.softPowerBreakdown.tourismAppeal.annualVisitorsM).replace(' / yr', '')}
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
-                <div>
-                  <div className="text-slate-500 dark:text-slate-400">Total Economy (GDP)</div>
-                  <div className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                    {formatGdp(hoveredCountry.gdpBillions)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-slate-500 dark:text-slate-400">Avg Income / Person</div>
-                  <div className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                    {formatPerCapita(hoveredCountry.perCapitaUsd)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-slate-500 dark:text-slate-400">Military Power</div>
-                  <div className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                    {hoveredCountry.militaryScore.toFixed(1)} / 100
-                  </div>
-                </div>
-                <div>
-                  <div className="text-slate-500 dark:text-slate-400">Global Soft Power</div>
-                  <div className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                    {hoveredCountry.softPowerScore.toFixed(1)} / 100
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 dark:text-slate-500">
-              Click to open full country profile
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Quick Rail & Highway Corridors Selector Strip when Land Transport layer is active */}
