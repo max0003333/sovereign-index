@@ -8,6 +8,7 @@ import {
   Info,
   Moon,
   RotateCcw,
+  Search,
   SlidersHorizontal,
   Sun,
 } from 'lucide-react';
@@ -15,13 +16,17 @@ import { COUNTRIES, REGIONS } from './data/countries';
 import { ALLIANCE_MAP, ALLIANCES, computeAllianceStats } from './data/alliances';
 import {
   ActiveView,
+  AllianceDefinition,
   AllianceId,
+  AviationHub,
   ComputedCountry,
   ConflictStatus,
+  GlobalIndexKey,
   InfluenceType,
   MapMetric,
   Region,
   StrengthWeights,
+  TradeChokepoint,
 } from './types';
 import {
   computeCountryMetrics,
@@ -32,7 +37,8 @@ import {
   formatPerCapita,
   iso2ToFlag,
 } from './utils/metrics';
-import { WorldMap } from './components/WorldMap';
+import { ImpactInspectRequest, MapFocusCommand, WorldMap } from './components/WorldMap';
+import { ImpactPillar } from './data/globalImpactData';
 import { RankingsTable } from './components/RankingsTable';
 import { InfluenceMatrix } from './components/InfluenceMatrix';
 import { NationComparator } from './components/NationComparator';
@@ -46,7 +52,9 @@ import { ShareBar } from './components/ShareBar';
 import { TopRankingsSpotlight } from './components/TopRankingsSpotlight';
 import { EmbedRankingModal } from './components/EmbedRankingModal';
 import { EmbedRankingWidget } from './components/EmbedRankingWidget';
+import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { RankingChartMetric } from './utils/shareAndChart';
+import { DISCOVERY_PRESET_MAP, DiscoveryPresetId } from './utils/discoveryPresets';
 import {
   buildPersonalizedCompareIsos,
   clearManualVisitorOverride,
@@ -75,6 +83,10 @@ export default function App() {
   const [showWeights, setShowWeights] = useState(false);
   const [showDisclaimer, setShowDisclaimer] = useState(false);
   const [showEmbedModal, setShowEmbedModal] = useState(false);
+  const [showGlobalSearch, setShowGlobalSearch] = useState(false);
+  const [activeDiscoveryPreset, setActiveDiscoveryPreset] = useState<DiscoveryPresetId | null>(null);
+  const [externalGlobalIndex, setExternalGlobalIndex] = useState<GlobalIndexKey | null>(null);
+  const [mapFocusCommand, setMapFocusCommand] = useState<MapFocusCommand | null>(null);
   const [spotlightMetric, setSpotlightMetric] = useState<RankingChartMetric>('overallStrength');
   const [spotlightLimit, setSpotlightLimit] = useState<10 | 20>(10);
 
@@ -175,6 +187,7 @@ export default function App() {
   });
 
   const [isCustomBlocMapActive, setIsCustomBlocMapActive] = useState(false);
+  const [impactInspectRequest, setImpactInspectRequest] = useState<ImpactInspectRequest | null>(null);
 
   useEffect(() => {
     if (embedConfig) {
@@ -257,6 +270,29 @@ export default function App() {
     [weights]
   );
 
+  // Global keyboard shortcuts (Cmd/Ctrl+K or / outside inputs) to open Instant Global Search
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const isEditable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setShowGlobalSearch((prev) => !prev);
+      } else if (event.key === '/' && !isEditable && !showGlobalSearch) {
+        event.preventDefault();
+        setShowGlobalSearch(true);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showGlobalSearch]);
+
   // Lightweight non-blocking IP geolocation refinement (skipped if user manually selected a country)
   useEffect(() => {
     if (visitorLocation.source === 'manual') return;
@@ -290,7 +326,8 @@ export default function App() {
     selectedAlliance !== 'All' ||
     selectedConflict !== 'All' ||
     selectedInfluence !== 'All' ||
-    isCustomBlocMapActive;
+    isCustomBlocMapActive ||
+    activeDiscoveryPreset !== null;
 
   const handleResetAllFilters = () => {
     setSelectedRegion('All');
@@ -298,6 +335,7 @@ export default function App() {
     setSelectedConflict('All');
     setSelectedInfluence('All');
     setIsCustomBlocMapActive(false);
+    setActiveDiscoveryPreset(null);
   };
 
   const scopedCountries = useMemo(() => {
@@ -307,12 +345,20 @@ export default function App() {
       !allianceMembers && isCustomBlocMapActive && customBlocIsos.length >= 2
         ? new Set(customBlocIsos)
         : null;
+    const presetMembers = activeDiscoveryPreset
+      ? new Set(
+          DISCOVERY_PRESET_MAP[activeDiscoveryPreset]
+            .getMatches(computedCountries)
+            .map((c) => c.iso3)
+        )
+      : null;
 
     return computedCountries.filter(
       (c) =>
         (selectedRegion === 'All' || c.region === selectedRegion) &&
         (!allianceMembers || allianceMembers.has(c.iso3)) &&
         (!customMembers || customMembers.has(c.iso3)) &&
+        (!presetMembers || presetMembers.has(c.iso3)) &&
         (selectedConflict === 'All' || c.leadership.conflictStatus === selectedConflict) &&
         (selectedInfluence === 'All' || c.influenceType === selectedInfluence)
     );
@@ -322,6 +368,7 @@ export default function App() {
     selectedAlliance,
     isCustomBlocMapActive,
     customBlocIsos,
+    activeDiscoveryPreset,
     selectedConflict,
     selectedInfluence,
   ]);
@@ -343,6 +390,7 @@ export default function App() {
         : null;
 
     const filterParts: string[] = [];
+    if (activeDiscoveryPreset) filterParts.push(DISCOVERY_PRESET_MAP[activeDiscoveryPreset].label);
     if (selectedAlliance !== 'All') filterParts.push(selectedAlliance);
     else if (isCustomBlocMapActive) filterParts.push(customBlocName.trim() || 'Custom Bloc');
     if (selectedRegion !== 'All') filterParts.push(selectedRegion);
@@ -363,6 +411,7 @@ export default function App() {
   }, [
     scopedCountries,
     computedCountries.length,
+    activeDiscoveryPreset,
     selectedAlliance,
     isCustomBlocMapActive,
     customBlocName,
@@ -505,6 +554,59 @@ export default function App() {
     scrollToGlobeSection();
   };
 
+  const handleFocusCountryFromSearch = (country: ComputedCountry) => {
+    setActiveView('atlas');
+    setSelectedCountryIso(null);
+    setMapFocusCommand({ nonce: Date.now(), type: 'country', iso3: country.iso3 });
+    scrollToGlobeSection();
+  };
+
+  const handleInspectGlobalImpact = (
+    country: ComputedCountry,
+    pillar: ImpactPillar | 'all' = 'all'
+  ) => {
+    setSelectedCountryIso(null);
+    setActiveView('atlas');
+    setImpactInspectRequest({ nonce: Date.now(), iso3: country.iso3, pillar });
+    scrollToGlobeSection();
+  };
+
+  const handleFocusChokepointFromSearch = (chokepoint: TradeChokepoint) => {
+    setActiveView('atlas');
+    setSelectedCountryIso(null);
+    setMapFocusCommand({ nonce: Date.now(), type: 'chokepoint', chokepointId: chokepoint.id });
+    scrollToGlobeSection();
+  };
+
+  const handleFocusAirHubFromSearch = (hub: AviationHub) => {
+    setActiveView('atlas');
+    setSelectedCountryIso(null);
+    setMapFocusCommand({ nonce: Date.now(), type: 'airHub', iata: hub.iata });
+    scrollToGlobeSection();
+  };
+
+  const handleSelectAllianceFromSearch = (alliance: AllianceDefinition) => {
+    setActiveDiscoveryPreset(null);
+    handleHighlightAllianceOnMap(alliance.id);
+    scrollToGlobeSection();
+  };
+
+  const handleApplyDiscoveryPreset = (presetId: DiscoveryPresetId) => {
+    const preset = DISCOVERY_PRESET_MAP[presetId];
+    setSelectedRegion('All');
+    setSelectedAlliance('All');
+    setSelectedConflict('All');
+    setSelectedInfluence('All');
+    setIsCustomBlocMapActive(false);
+    setActiveDiscoveryPreset(presetId);
+    setMapMetric(preset.mapMetric);
+    if (preset.globalIndexKey) {
+      setExternalGlobalIndex(preset.globalIndexKey);
+    }
+    setActiveView('atlas');
+    scrollToGlobeSection();
+  };
+
   // Standalone embeddable ranking widget mode (?embed=ranking&metric=...&limit=...&theme=...)
   if (embedConfig) {
     return (
@@ -552,8 +654,24 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: My Location Selector + Data & Disclaimer + Primary Export Action */}
+          {/* Zone 3: Instant Search + My Location Selector + Data & Disclaimer + Primary Export Action */}
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowGlobalSearch(true)}
+              aria-label="Open Global Search and Discovery Presets"
+              className="inline-flex items-center justify-between gap-2 px-2.5 lg:px-3 py-2 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer lg:w-48 xl:w-56"
+            >
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <Search className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />
+                <span className="hidden lg:inline truncate">Search nations, hubs...</span>
+                <span className="sr-only lg:hidden">Search</span>
+              </span>
+              <kbd className="hidden xl:inline-flex items-center font-mono text-[10px] text-slate-400 px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shrink-0">
+                ⌘K
+              </kbd>
+            </button>
+
             <MyLocationMenu
               countries={computedCountries}
               visitorIso3={visitorLocation.iso3}
@@ -568,7 +686,8 @@ export default function App() {
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Info className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />
-              Data &amp; Disclaimer
+              <span className="hidden xl:inline">Data &amp; Disclaimer</span>
+              <span className="xl:hidden">Data</span>
             </button>
             <button
               type="button"
@@ -979,6 +1098,11 @@ export default function App() {
                 onSelectCountry={handleSelectCountry}
                 visitorIso3={visitorLocation.iso3}
                 focusVisitorSignal={focusVisitorSignal}
+                focusCommand={mapFocusCommand}
+                activeDiscoveryPreset={activeDiscoveryPreset}
+                onClearDiscoveryPreset={() => setActiveDiscoveryPreset(null)}
+                externalGlobalIndex={externalGlobalIndex}
+                impactInspectRequest={impactInspectRequest}
                 onCompareMyCountry={handleCompareMyCountryFromMap}
                 isDark={isDark}
               />
@@ -1181,6 +1305,7 @@ export default function App() {
         canAddCompare={compareIsos.length < 4}
         onToggleCompare={handleToggleCompare}
         onOpenCompareView={() => setActiveView('compare')}
+        onInspectGlobalImpact={handleInspectGlobalImpact}
       />
 
       {/* Data Sources, Monthly Update & Legal Disclaimer Modal */}
@@ -1191,7 +1316,11 @@ export default function App() {
       />
 
       {/* Floating Phone & Tablet Exit Button to return to World Map from any sub-view */}
-      {activeView !== 'atlas' && !selectedCountry && !showDisclaimer && !showEmbedModal && (
+      {activeView !== 'atlas' &&
+        !selectedCountry &&
+        !showDisclaimer &&
+        !showEmbedModal &&
+        !showGlobalSearch && (
         <div className="lg:hidden fixed bottom-4 left-4 z-40">
           <button
             type="button"
@@ -1216,6 +1345,21 @@ export default function App() {
         initialLimit={spotlightLimit}
         isDarkApp={isDark}
         scopeLabel={summaryKpis.scopeLabel}
+      />
+
+      {/* Instant Global Search & Discovery Presets Modal */}
+      <GlobalSearchModal
+        isOpen={showGlobalSearch}
+        onClose={() => setShowGlobalSearch(false)}
+        countries={computedCountries}
+        activeDiscoveryPreset={activeDiscoveryPreset}
+        onFocusCountryOnGlobe={handleFocusCountryFromSearch}
+        onOpenCountryDossier={handleSelectCountry}
+        onSelectAlliance={handleSelectAllianceFromSearch}
+        onFocusChokepoint={handleFocusChokepointFromSearch}
+        onFocusAirHub={handleFocusAirHubFromSearch}
+        onApplyDiscoveryPreset={handleApplyDiscoveryPreset}
+        onClearDiscoveryPreset={() => setActiveDiscoveryPreset(null)}
       />
     </div>
   );

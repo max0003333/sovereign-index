@@ -300,6 +300,36 @@ export interface ProjectionsProfile {
   cagr2026to2050: number;
 }
 
+export type GlobalIndexCategory =
+  | 'humanSocial'
+  | 'governanceFreedom'
+  | 'innovationCyber'
+  | 'climateSustainability';
+
+export type GlobalIndexKey =
+  | 'hdi'
+  | 'happiness'
+  | 'healthcareLife'
+  | 'educationLiteracy'
+  | 'democracy'
+  | 'cpi'
+  | 'ruleOfLawPress'
+  | 'gii'
+  | 'gci'
+  | 'aiDigitalReadiness'
+  | 'passportMobility'
+  | 'epi'
+  | 'cleanEnergy'
+  | 'climateRisk';
+
+export interface GlobalIndexValue {
+  score: number;      // 0-100 normalized score (higher = stronger / better)
+  rawValue: number;   // Native scale raw metric (e.g. HDI 0.967, Happiness 7.74, CO2 t/cap)
+  rawDisplay: string; // Human-readable formatted raw score
+}
+
+export type GlobalIndicesProfile = Record<GlobalIndexKey, GlobalIndexValue>;
+
 export interface CountryRecord {
   iso3: string;
   iso2: string;
@@ -325,6 +355,7 @@ export interface CountryRecord {
   spaceTech: SpaceTechProfile;
   resources: ResourceProfile;
   projections: ProjectionsProfile;
+  globalIndices: GlobalIndicesProfile;
   softPowerScore: number;      // 0-100 Global Soft Power score
   softPowerPillars: SoftPowerPillars;
   softPowerBreakdown: SoftPowerCultureBreakdown;
@@ -349,6 +380,7 @@ export interface ComputedCountry extends CountryRecord {
     military: number;
     softPower: number;
   };
+  globalIndexRanks: Record<GlobalIndexKey, number>;
 }
 
 export type AllianceId =
@@ -383,6 +415,7 @@ export type MapMetric =
   | 'conflictStatus'
   | 'resources'
   | 'demographics'
-  | 'spaceTech';
+  | 'spaceTech'
+  | 'globalIndex';
 
 export type ActiveView = 'atlas' | 'rankings' | 'alliances' | 'matrix' | 'compare';

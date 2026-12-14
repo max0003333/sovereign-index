@@ -1,4 +1,11 @@
-import { ComputedCountry, CountryRecord, InfluenceType, StrengthWeights } from '../types';
+import {
+  ComputedCountry,
+  CountryRecord,
+  GlobalIndexKey,
+  InfluenceType,
+  StrengthWeights,
+} from '../types';
+import { GLOBAL_INDEX_KEYS, GLOBAL_INDEX_META } from '../data/globalIndicesData';
 
 export const DEFAULT_WEIGHTS: StrengthWeights = {
   gdp: 30,
@@ -75,6 +82,22 @@ export function computeCountryMetrics(
       overallStrength,
       hardPowerScore,
       ranks: { overall: 0, gdp: 0, perCapita: 0, military: 0, softPower: 0 },
+      globalIndexRanks: {
+        hdi: 0,
+        happiness: 0,
+        healthcareLife: 0,
+        educationLiteracy: 0,
+        democracy: 0,
+        cpi: 0,
+        ruleOfLawPress: 0,
+        gii: 0,
+        gci: 0,
+        aiDigitalReadiness: 0,
+        passportMobility: 0,
+        epi: 0,
+        cleanEnergy: 0,
+        climateRisk: 0,
+      },
     };
   });
 
@@ -94,6 +117,20 @@ export function computeCountryMetrics(
   assignRank(base, (c) => c.perCapitaUsd, 'perCapita');
   assignRank(base, (c) => c.militaryScore, 'military');
   assignRank(base, (c) => c.softPowerScore, 'softPower');
+
+  GLOBAL_INDEX_KEYS.forEach((idxKey: GlobalIndexKey) => {
+    const sorted = [...base].sort(
+      (a, b) =>
+        b.globalIndices[idxKey].score - a.globalIndices[idxKey].score ||
+        (idxKey === 'climateRisk'
+          ? a.globalIndices[idxKey].rawValue - b.globalIndices[idxKey].rawValue
+          : b.globalIndices[idxKey].rawValue - a.globalIndices[idxKey].rawValue) ||
+        b.overallStrength - a.overallStrength
+    );
+    sorted.forEach((item, idx) => {
+      item.globalIndexRanks[idxKey] = idx + 1;
+    });
+  });
 
   return base;
 }
@@ -211,6 +248,11 @@ export function exportCountriesToCsv(countries: ComputedCountry[]): void {
     'Trade',
     'Overall Strength (0-100)',
     'Influence Type',
+    ...GLOBAL_INDEX_KEYS.flatMap((key) => [
+      `${GLOBAL_INDEX_META[key].label} (Raw)`,
+      `${GLOBAL_INDEX_META[key].shortLabel} Score (0-100)`,
+      `${GLOBAL_INDEX_META[key].shortLabel} Rank`,
+    ]),
   ];
 
   const rows = countries.map((c) => [
@@ -253,6 +295,11 @@ export function exportCountriesToCsv(countries: ComputedCountry[]): void {
     c.softPowerPillars.trade,
     c.overallStrength,
     `"${c.influenceType}"`,
+    ...GLOBAL_INDEX_KEYS.flatMap((key) => [
+      c.globalIndices[key].rawValue,
+      c.globalIndices[key].score,
+      c.globalIndexRanks[key],
+    ]),
   ]);
 
   const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');

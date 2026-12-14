@@ -3,6 +3,7 @@ import {
   geoCentroid,
   geoDistance,
   geoGraticule10,
+  geoInterpolate,
   geoNaturalEarth1,
   geoOrthographic,
   geoPath,
@@ -11,18 +12,23 @@ import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
 import worldAtlas from 'world-atlas/countries-110m.json';
 import {
+  ArrowUpRight,
   Atom,
   BatteryCharging,
+  Check,
+  ChevronDown,
   Cpu,
   Droplet,
   Film,
   Flame,
   Gem,
   Globe,
+  Layers,
   LocateFixed,
   Map as MapIcon,
   MapPin,
   Minus,
+  Orbit,
   Pause,
   Plane,
   Play,
@@ -43,6 +49,7 @@ import {
   ComputedCountry,
   ConflictStatus,
   DemographicSubMetric,
+  GlobalIndexKey,
   InfluenceType,
   LandCorridor,
   MapMetric,
@@ -94,6 +101,33 @@ import {
 } from '../data/resourcesAndTrends';
 import { MICROSTATE_COORDS } from '../utils/visitorLocation';
 import { applyLocaleMapBoundaries } from '../utils/regionalMapBoundaries';
+import {
+  getGlobalIndexColor,
+  GLOBAL_INDEX_CATEGORIES,
+  GLOBAL_INDEX_META,
+} from '../data/globalIndicesData';
+import {
+  DISCOVERY_PRESET_MAP,
+  DiscoveryPresetId,
+} from '../utils/discoveryPresets';
+import {
+  computeGlobalImpactFootprint,
+  IMPACT_PILLAR_MAP,
+  IMPACT_PILLARS,
+  ImpactPartnerLink,
+  ImpactPillar,
+} from '../data/globalImpactData';
+
+export type MapFocusCommand =
+  | { nonce: number; type: 'country'; iso3: string }
+  | { nonce: number; type: 'chokepoint'; chokepointId: string }
+  | { nonce: number; type: 'airHub'; iata: string };
+
+export interface ImpactInspectRequest {
+  nonce: number;
+  iso3: string;
+  pillar?: ImpactPillar | 'all';
+}
 
 // Mainland centers for nations with overseas territories or wide spans so Focus My Country centers cleanly
 const MAINLAND_CENTER_OVERRIDES: Record<string, [number, number]> = {
@@ -134,6 +168,11 @@ interface WorldMapProps {
   onSelectCountry: (country: ComputedCountry) => void;
   visitorIso3: string;
   focusVisitorSignal: number;
+  focusCommand?: MapFocusCommand | null;
+  activeDiscoveryPreset?: DiscoveryPresetId | null;
+  onClearDiscoveryPreset?: () => void;
+  externalGlobalIndex?: GlobalIndexKey | null;
+  impactInspectRequest?: ImpactInspectRequest | null;
   onCompareMyCountry: () => void;
   isDark: boolean;
 }
@@ -172,6 +211,8 @@ const METRIC_GUIDES: Record<MapMetric, string> = {
     'Colors group countries by how they shape the world. Click any category in the legend to filter.',
   conflictStatus:
     'Shows each country’s current security environment. Click any status pill to filter.',
+  globalIndex:
+    'Explore 14 major global development, governance, innovation, and climate indices across all 197 nations.',
 };
 
 const SPACE_TECH_KEYS: SpaceTechSubMetric[] = [
@@ -302,7 +343,7 @@ function getResourceColor(value: number, resourceKey: ResourceKey, isDark: boole
 
 type SequentialMetric = Exclude<
   MapMetric,
-  'influenceType' | 'conflictStatus' | 'resources' | 'demographics' | 'spaceTech'
+  'influenceType' | 'conflictStatus' | 'resources' | 'demographics' | 'spaceTech' | 'globalIndex'
 >;
 
 function getSequentialColor(value: number, metric: SequentialMetric, isDark: boolean): string {
@@ -369,6 +410,11 @@ export const WorldMap: React.FC<WorldMapProps> = ({
   onSelectCountry,
   visitorIso3,
   focusVisitorSignal,
+  focusCommand,
+  activeDiscoveryPreset,
+  onClearDiscoveryPreset,
+  externalGlobalIndex,
+  impactInspectRequest,
   onCompareMyCountry,
   isDark,
 }) => {
@@ -384,11 +430,27 @@ export const WorldMap: React.FC<WorldMapProps> = ({
         : null,
     [activeAllianceDef, customBloc]
   );
+  const activePresetDef = activeDiscoveryPreset
+    ? DISCOVERY_PRESET_MAP[activeDiscoveryPreset]
+    : null;
+  const { presetMatches, presetMemberSet } = useMemo(() => {
+    if (!activePresetDef) {
+      return { presetMatches: [] as ComputedCountry[], presetMemberSet: null as Set<string> | null };
+    }
+    const matches = activePresetDef.getMatches(countries);
+    return {
+      presetMatches: matches,
+      presetMemberSet: new Set(matches.map((c) => c.iso3)),
+    };
+  }, [activePresetDef, countries]);
 
   const [viewMode, setViewMode] = useState<'globe' | 'flat'>('globe');
   const [activeResource, setActiveResource] = useState<ResourceKey>('oil');
   const [activeDemoMetric, setActiveDemoMetric] = useState<DemographicSubMetric>('singleAdultPct');
   const [activeSpaceTechMetric, setActiveSpaceTechMetric] = useState<SpaceTechSubMetric>('aiTechScore');
+  const [activeGlobalIndex, setActiveGlobalIndex] = useState<GlobalIndexKey>('hdi');
+  const [showMoreIndicesMenu, setShowMoreIndicesMenu] = useState(false);
+  const moreIndicesRef = useRef<HTMLDivElement | null>(null);
   const [onlyCulturalHubs, setOnlyCulturalHubs] = useState(false);
   const [hoveredCountry, setHoveredCountry] = useState<ComputedCountry | null>(null);
   const [showTradeRoutes, setShowTradeRoutes] = useState(false);
@@ -397,6 +459,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
   const [selectedAirHub, setSelectedAirHub] = useState<AviationHub | null>(null);
   const [showLandRoutes, setShowLandRoutes] = useState(false);
   const [selectedLandCorridor, setSelectedLandCorridor] = useState<LandCorridor | null>(null);
+  const [showImpactArcs, setShowImpactArcs] = useState(false);
+  const [impactOriginIso3, setImpactOriginIso3] = useState<string>(visitorIso3 || 'USA');
+  const [activeImpactPillar, setActiveImpactPillar] = useState<ImpactPillar | 'all'>('all');
+  const [selectedImpactLink, setSelectedImpactLink] = useState<ImpactPartnerLink | null>(null);
   const [visitorCardMode, setVisitorCardMode] = useState<'expanded' | 'hidden'>('hidden');
   const [zoom, setZoom] = useState(1.12);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -411,8 +477,11 @@ export const WorldMap: React.FC<WorldMapProps> = ({
   const rotationRef = useRef<[number, number]>(rotation);
   const focusAnimRef = useRef<number | null>(null);
   const lastFocusSignalRef = useRef<number>(focusVisitorSignal);
+  const lastFocusCommandNonceRef = useRef<number>(0);
+  const lastImpactRequestNonceRef = useRef<number>(0);
   const lastAutoCenteredIsoRef = useRef<string | null>(null);
   const prevRegionRef = useRef<Region | 'All'>(selectedRegion);
+  const [focusedSearchIso3, setFocusedSearchIso3] = useState<string | null>(null);
   const [isAutoRotating, setIsAutoRotating] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState(false);
   const dragStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -427,6 +496,25 @@ export const WorldMap: React.FC<WorldMapProps> = ({
       if (focusAnimRef.current !== null) cancelAnimationFrame(focusAnimRef.current);
     };
   }, []);
+
+  // Dismiss More Indices dropdown on outside click or Escape
+  useEffect(() => {
+    if (!showMoreIndicesMenu) return;
+    const handlePointerDownOutside = (event: MouseEvent) => {
+      if (moreIndicesRef.current && !moreIndicesRef.current.contains(event.target as Node)) {
+        setShowMoreIndicesMenu(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowMoreIndicesMenu(false);
+    };
+    document.addEventListener('mousedown', handlePointerDownOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDownOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showMoreIndicesMenu]);
 
   // Smoothly focus the 3D globe only when the user changes the region filter
   useEffect(() => {
@@ -514,6 +602,12 @@ export const WorldMap: React.FC<WorldMapProps> = ({
       spaceTechRankMap: rankMap,
     };
   }, [countries, activeSpaceTechMetric]);
+
+  const topGlobalIndexNations = useMemo(() => {
+    return [...countries]
+      .sort((a, b) => a.globalIndexRanks[activeGlobalIndex] - b.globalIndexRanks[activeGlobalIndex])
+      .slice(0, 5);
+  }, [countries, activeGlobalIndex]);
 
   const conflictCounts = useMemo(() => {
     const counts: Record<ConflictStatus, number> = {
@@ -871,6 +965,327 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     }
   }, [visitorCountry, visitorCoords, viewMode, flatProjection, zoom, animateGlobeToCoords]);
 
+  // Sync external Global Index selection when triggered by Discovery Presets
+  useEffect(() => {
+    if (externalGlobalIndex) {
+      setActiveGlobalIndex(externalGlobalIndex);
+    }
+  }, [externalGlobalIndex]);
+
+  // Execute external focus commands from Instant Global Search (country, chokepoint, or aviation hub)
+  useEffect(() => {
+    if (!focusCommand || focusCommand.nonce <= lastFocusCommandNonceRef.current) return;
+    lastFocusCommandNonceRef.current = focusCommand.nonce;
+
+    setIsAutoRotating(false);
+    setVisitorCardMode('hidden');
+
+    if (focusCommand.type === 'country') {
+      const target = countryByIso3.get(focusCommand.iso3);
+      if (!target) return;
+      setSelectedChokepoint(null);
+      setSelectedAirHub(null);
+      setSelectedLandCorridor(null);
+      setFocusedSearchIso3(target.iso3);
+
+      let coords: [number, number] | null =
+        MAINLAND_CENTER_OVERRIDES[target.iso3] ?? MICROSTATE_COORDS[target.iso3] ?? null;
+
+      if (!coords) {
+        const feat = geoFeatures.find((geo) => {
+          const rawId = String(geo.id ?? '').padStart(3, '0');
+          return rawId === target.numericId || String(geo.id) === String(Number(target.numericId));
+        });
+        if (feat) {
+          const centroid = geoCentroid(feat);
+          if (Number.isFinite(centroid[0]) && Number.isFinite(centroid[1])) {
+            coords = [centroid[0], centroid[1]];
+          }
+        }
+      }
+      if (!coords) {
+        const fallbackRot = REGION_ROTATIONS[target.region];
+        coords = [-fallbackRot[0], -fallbackRot[1]];
+      }
+
+      if (viewMode === 'globe') {
+        animateGlobeToCoords(coords, Math.max(zoom, 1.38));
+      } else {
+        const pt = flatProjection(coords);
+        if (pt) {
+          setZoom(2.0);
+          setPan({
+            x: Math.max(-320, Math.min(320, 480 - pt[0])),
+            y: Math.max(-180, Math.min(180, 244 - pt[1])),
+          });
+        }
+      }
+    } else if (focusCommand.type === 'chokepoint') {
+      const cp = TRADE_CHOKEPOINTS.find((item) => item.id === focusCommand.chokepointId);
+      if (!cp) return;
+      setShowTradeRoutes(true);
+      setSelectedAirHub(null);
+      setSelectedLandCorridor(null);
+      setSelectedChokepoint(cp);
+      if (viewMode === 'globe') {
+        animateGlobeToCoords(cp.coordinates, Math.max(zoom, 1.4));
+      } else {
+        const pt = flatProjection(cp.coordinates);
+        if (pt) {
+          setZoom(2.1);
+          setPan({
+            x: Math.max(-320, Math.min(320, 480 - pt[0])),
+            y: Math.max(-180, Math.min(180, 244 - pt[1])),
+          });
+        }
+      }
+    } else if (focusCommand.type === 'airHub') {
+      const hub = TOP_AVIATION_HUBS.find((item) => item.iata === focusCommand.iata);
+      if (!hub) return;
+      setShowAirRoutes(true);
+      setSelectedChokepoint(null);
+      setSelectedLandCorridor(null);
+      setSelectedAirHub(hub);
+      if (viewMode === 'globe') {
+        animateGlobeToCoords(hub.coordinates, Math.max(zoom, 1.4));
+      } else {
+        const pt = flatProjection(hub.coordinates);
+        if (pt) {
+          setZoom(2.1);
+          setPan({
+            x: Math.max(-320, Math.min(320, 480 - pt[0])),
+            y: Math.max(-180, Math.min(180, 244 - pt[1])),
+          });
+        }
+      }
+    }
+  }, [focusCommand, countryByIso3, geoFeatures, viewMode, animateGlobeToCoords, flatProjection, zoom]);
+
+  // Precomputed [lon, lat] anchor coordinates for all 197 nations (used by Impact Arcs & globe centering)
+  const coordsByIso3 = useMemo(() => {
+    const map = new Map<string, [number, number]>();
+    const featByNumericId = new Map<string, (typeof geoFeatures)[number]>();
+    for (const f of geoFeatures) {
+      const rawId = String(f.id ?? '').padStart(3, '0');
+      featByNumericId.set(rawId, f);
+      featByNumericId.set(String(f.id ?? ''), f);
+    }
+
+    for (const c of countries) {
+      const override = MAINLAND_CENTER_OVERRIDES[c.iso3] ?? MICROSTATE_COORDS[c.iso3];
+      if (override) {
+        map.set(c.iso3, override);
+        continue;
+      }
+      const feat =
+        featByNumericId.get(c.numericId) ?? featByNumericId.get(String(Number(c.numericId)));
+      if (feat) {
+        const centroid = geoCentroid(feat);
+        if (Number.isFinite(centroid[0]) && Number.isFinite(centroid[1])) {
+          map.set(c.iso3, [centroid[0], centroid[1]]);
+          continue;
+        }
+      }
+      const fallbackRot = REGION_ROTATIONS[c.region];
+      map.set(c.iso3, [-fallbackRot[0], -fallbackRot[1]]);
+    }
+    return map;
+  }, [countries, geoFeatures]);
+
+  const impactOriginCountry = useMemo(
+    () => countryByIso3.get(impactOriginIso3) ?? visitorCountry ?? countries[0] ?? null,
+    [countryByIso3, impactOriginIso3, visitorCountry, countries]
+  );
+
+  const impactFootprint = useMemo(() => {
+    if (!showImpactArcs || !impactOriginCountry) return null;
+    return computeGlobalImpactFootprint(impactOriginCountry, countries);
+  }, [showImpactArcs, impactOriginCountry, countries]);
+
+  const visibleImpactLinks = useMemo(() => {
+    if (!impactFootprint) return [] as ImpactPartnerLink[];
+    if (activeImpactPillar !== 'all') {
+      return impactFootprint.linksByPillar[activeImpactPillar];
+    }
+    // In "All Pillars" mode, show the highest-intensity link per unique partner (up to 10 global arcs)
+    const bestByPartner = new Map<string, ImpactPartnerLink>();
+    for (const link of impactFootprint.allLinks) {
+      const existing = bestByPartner.get(link.partnerIso3);
+      if (!existing || link.intensity > existing.intensity) {
+        bestByPartner.set(link.partnerIso3, link);
+      }
+    }
+    return Array.from(bestByPartner.values())
+      .sort((a, b) => b.intensity - a.intensity)
+      .slice(0, 10);
+  }, [impactFootprint, activeImpactPillar]);
+
+  const projectedImpactData = useMemo(() => {
+    if (!showImpactArcs || !impactOriginCountry || visibleImpactLinks.length === 0) {
+      return {
+        originPoint: null as { x: number; y: number } | null,
+        arcs: [] as {
+          link: ImpactPartnerLink;
+          partner: ComputedCountry;
+          d: string;
+          targetPoint: { x: number; y: number; angleDeg: number } | null;
+        }[],
+      };
+    }
+
+    const originCoords = coordsByIso3.get(impactOriginCountry.iso3);
+    if (!originCoords) {
+      return { originPoint: null, arcs: [] };
+    }
+
+    const centerGeo: [number, number] = [-rotation[0], -rotation[1]];
+    let originPoint: { x: number; y: number } | null = null;
+    if (viewMode === 'globe') {
+      if (geoDistance(originCoords, centerGeo) <= Math.PI / 2 - 0.03) {
+        const pt = globeProjection(originCoords);
+        if (pt) originPoint = { x: pt[0], y: pt[1] };
+      }
+    } else {
+      const pt = flatProjection(originCoords);
+      if (pt) originPoint = { x: pt[0], y: pt[1] };
+    }
+
+    const arcs = visibleImpactLinks
+      .map((link) => {
+        const partner = countryByIso3.get(link.partnerIso3);
+        const partnerCoords = coordsByIso3.get(link.partnerIso3);
+        if (!partner || !partnerCoords) return null;
+
+        let d = '';
+        let targetPoint: { x: number; y: number; angleDeg: number } | null = null;
+
+        if (viewMode === 'globe') {
+          const interp = geoInterpolate(originCoords, partnerCoords);
+          const steps = 28;
+          const sampled: [number, number][] = [];
+          for (let i = 0; i <= steps; i += 1) {
+            sampled.push(interp(i / steps));
+          }
+          d =
+            globePathGenerator({
+              type: 'LineString',
+              coordinates: sampled,
+            }) || '';
+
+          if (geoDistance(partnerCoords, centerGeo) <= Math.PI / 2 - 0.04) {
+            const pEnd = globeProjection(partnerCoords);
+            const pPrev = globeProjection(interp(0.92));
+            if (pEnd) {
+              const angleDeg = pPrev
+                ? (Math.atan2(pEnd[1] - pPrev[1], pEnd[0] - pPrev[0]) * 180) / Math.PI
+                : 0;
+              targetPoint = { x: pEnd[0], y: pEnd[1], angleDeg };
+            }
+          }
+        } else {
+          const lonDiff = Math.abs(originCoords[0] - partnerCoords[0]);
+          const p1 = flatProjection(originCoords);
+          const p2 = flatProjection(partnerCoords);
+          if (!p1 || !p2) return null;
+
+          if (lonDiff > 175) {
+            const interp = geoInterpolate(originCoords, partnerCoords);
+            const sampled: [number, number][] = [];
+            for (let i = 0; i <= 24; i += 1) sampled.push(interp(i / 24));
+            d =
+              flatPathGenerator({
+                type: 'LineString',
+                coordinates: sampled,
+              }) || '';
+            const pPrev = flatProjection(interp(0.92));
+            const angleDeg = pPrev
+              ? (Math.atan2(p2[1] - pPrev[1], p2[0] - pPrev[0]) * 180) / Math.PI
+              : 0;
+            targetPoint = { x: p2[0], y: p2[1], angleDeg };
+          } else {
+            const midX = (p1[0] + p2[0]) / 2;
+            const midY = (p1[1] + p2[1]) / 2;
+            const dx = p2[0] - p1[0];
+            const dy = p2[1] - p1[1];
+            const dist = Math.hypot(dx, dy);
+            const lift = Math.min(76, Math.max(18, dist * 0.24));
+            const ctrlX = midX;
+            const ctrlY = midY - lift;
+            d = `M${p1[0].toFixed(1)},${p1[1].toFixed(1)} Q${ctrlX.toFixed(1)},${ctrlY.toFixed(
+              1
+            )} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+            const angleDeg = (Math.atan2(p2[1] - ctrlY, p2[0] - ctrlX) * 180) / Math.PI;
+            targetPoint = { x: p2[0], y: p2[1], angleDeg };
+          }
+        }
+
+        if (!d && !targetPoint) return null;
+        return { link, partner, d, targetPoint };
+      })
+      .filter(
+        (
+          item
+        ): item is {
+          link: ImpactPartnerLink;
+          partner: ComputedCountry;
+          d: string;
+          targetPoint: { x: number; y: number; angleDeg: number } | null;
+        } => Boolean(item)
+      );
+
+    return { originPoint, arcs };
+  }, [
+    showImpactArcs,
+    impactOriginCountry,
+    visibleImpactLinks,
+    coordsByIso3,
+    countryByIso3,
+    rotation,
+    viewMode,
+    globeProjection,
+    globePathGenerator,
+    flatProjection,
+    flatPathGenerator,
+  ]);
+
+  const activateImpactArcsForCountry = useCallback(
+    (iso3: string, pillar: ImpactPillar | 'all' = 'all') => {
+      const target = countryByIso3.get(iso3);
+      if (!target) return;
+      setShowImpactArcs(true);
+      setImpactOriginIso3(target.iso3);
+      setActiveImpactPillar(pillar);
+      setSelectedImpactLink(null);
+      setSelectedChokepoint(null);
+      setSelectedAirHub(null);
+      setSelectedLandCorridor(null);
+      setVisitorCardMode('hidden');
+      setIsAutoRotating(false);
+
+      const coords = coordsByIso3.get(target.iso3);
+      if (!coords) return;
+      if (viewMode === 'globe') {
+        animateGlobeToCoords(coords, 1.15);
+      } else {
+        setZoom(1);
+        setPan({ x: 0, y: 0 });
+      }
+    },
+    [countryByIso3, coordsByIso3, viewMode, animateGlobeToCoords]
+  );
+
+  // Trigger Impact Arcs when requested from Country Dossier ("Inspect Global Impact")
+  useEffect(() => {
+    if (!impactInspectRequest || impactInspectRequest.nonce <= lastImpactRequestNonceRef.current) {
+      return;
+    }
+    lastImpactRequestNonceRef.current = impactInspectRequest.nonce;
+    activateImpactArcsForCountry(
+      impactInspectRequest.iso3,
+      impactInspectRequest.pillar ?? 'all'
+    );
+  }, [impactInspectRequest, activateImpactArcsForCountry]);
+
   // Trigger smooth focus when requested from Top Bar's "Focus on Globe" action
   useEffect(() => {
     if (focusVisitorSignal > lastFocusSignalRef.current) {
@@ -879,12 +1294,12 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     }
   }, [focusVisitorSignal, handleFocusMyCountry]);
 
-  // Close spotlight card if user opens a chokepoint, air hub, or land corridor card
+  // Close spotlight card if user opens a chokepoint, air hub, land corridor, or impact link card
   useEffect(() => {
-    if (selectedChokepoint || selectedAirHub || selectedLandCorridor) {
+    if (selectedChokepoint || selectedAirHub || selectedLandCorridor || selectedImpactLink) {
       setVisitorCardMode('hidden');
     }
-  }, [selectedChokepoint, selectedAirHub, selectedLandCorridor]);
+  }, [selectedChokepoint, selectedAirHub, selectedLandCorridor, selectedImpactLink]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (focusAnimRef.current !== null) {
@@ -976,6 +1391,14 @@ export const WorldMap: React.FC<WorldMapProps> = ({
         color: ramp[idx],
       }));
     }
+    if (activeMetric === 'globalIndex') {
+      const meta = GLOBAL_INDEX_META[activeGlobalIndex];
+      const ramp = isDark ? meta.colorRampDark : meta.colorRampLight;
+      return meta.legendLabels.map((text, idx) => ({
+        text,
+        color: ramp[idx],
+      }));
+    }
     const labels: Record<SequentialMetric, string[]> = {
       overallStrength: ['0 (Low)', '20', '40', '60', '80', '100 (Top)'],
       gdpBillions: ['$1B', '$15B', '$100B', '$500B', '$3T', '$29T'],
@@ -994,12 +1417,12 @@ export const WorldMap: React.FC<WorldMapProps> = ({
       text,
       color: getSequentialColor(sampleValues[activeMetric][idx], activeMetric, isDark),
     }));
-  }, [activeMetric, activeResource, activeDemoMetric, activeSpaceTechMetric, isDark]);
+  }, [activeMetric, activeResource, activeDemoMetric, activeSpaceTechMetric, activeGlobalIndex, isDark]);
 
   const activePathGenerator = viewMode === 'globe' ? globePathGenerator : flatPathGenerator;
 
   return (
-    <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+    <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
       {/* Primary Toolbar */}
       <div className="flex flex-col gap-3.5 px-5 py-4 border-b border-slate-200 dark:border-slate-800">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
@@ -1137,6 +1560,28 @@ export const WorldMap: React.FC<WorldMapProps> = ({
               Trade Routes
             </button>
 
+            <button
+              type="button"
+              aria-pressed={showImpactArcs}
+              onClick={() => {
+                if (showImpactArcs) {
+                  setShowImpactArcs(false);
+                  setSelectedImpactLink(null);
+                } else {
+                  const defaultIso = selectedIso3 || focusedSearchIso3 || visitorIso3 || 'USA';
+                  activateImpactArcsForCountry(defaultIso, activeImpactPillar);
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                showImpactArcs
+                  ? 'bg-indigo-700 dark:bg-indigo-600 text-white border-indigo-700 dark:border-indigo-600'
+                  : 'bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-slate-400'
+              }`}
+            >
+              <Orbit className="w-3.5 h-3.5 shrink-0" />
+              Impact Arcs
+            </button>
+
             <select
               value={selectedAlliance}
               onChange={(e) => onAllianceChange(e.target.value as AllianceId | 'All')}
@@ -1153,30 +1598,148 @@ export const WorldMap: React.FC<WorldMapProps> = ({
           </div>
         </div>
 
-        {/* Data Layer Tabs */}
-        <div
-          role="tablist"
-          aria-label="Map data layer"
-          className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg overflow-x-auto w-full lg:w-fit"
-        >
-          {METRIC_TABS.map((tab) => {
-            const active = activeMetric === tab.id;
-            return (
-              <button
-                key={tab.id}
-                role="tab"
-                aria-selected={active}
-                onClick={() => onMetricChange(tab.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+        {/* Data Layer Tabs + Clean 'More Indices ▾' Dropdown */}
+        <div className="flex flex-wrap lg:flex-nowrap items-center gap-2">
+          <div
+            role="tablist"
+            aria-label="Map data layer"
+            className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg overflow-x-auto max-w-full"
+          >
+            {METRIC_TABS.map((tab) => {
+              const active = activeMetric === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    onMetricChange(tab.id);
+                    setShowMoreIndicesMenu(false);
+                  }}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Categorized More Indices Dropdown */}
+          <div ref={moreIndicesRef} className="relative shrink-0">
+            <button
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={showMoreIndicesMenu}
+              onClick={() => setShowMoreIndicesMenu((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeMetric === 'globalIndex'
+                  ? 'bg-blue-700 dark:bg-blue-600 text-white border-blue-700 dark:border-blue-600 shadow-xs'
+                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-400'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {activeMetric === 'globalIndex'
+                  ? GLOBAL_INDEX_META[activeGlobalIndex].shortLabel
+                  : 'More Indices'}
+              </span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                  showMoreIndicesMenu ? 'rotate-180' : ''
                 }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
+              />
+            </button>
+
+            {showMoreIndicesMenu && (
+              <>
+                {/* Mobile / tablet backdrop */}
+                <div
+                  className="fixed inset-0 bg-slate-950/35 z-40 sm:hidden"
+                  onClick={() => setShowMoreIndicesMenu(false)}
+                  aria-hidden="true"
+                />
+                <div
+                  role="menu"
+                  aria-label="Global Indices Selector"
+                  className="fixed inset-x-3 bottom-3 max-h-[82vh] sm:inset-auto sm:absolute sm:left-0 lg:left-auto lg:right-0 sm:top-full sm:mt-2 sm:w-[560px] lg:w-[620px] sm:max-h-[75vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 p-4"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-200 dark:border-slate-800">
+                    <div>
+                      <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        Global Indices Atlas Layer (14 Indices · 197 Nations)
+                      </h3>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        Select any global benchmark to shade the 3D Globe and 2D Map.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowMoreIndicesMenu(false)}
+                      aria-label="Close Global Indices menu"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Close</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    {GLOBAL_INDEX_CATEGORIES.map((category) => (
+                      <div
+                        key={category.id}
+                        className="p-2.5 rounded-lg bg-slate-50/80 dark:bg-slate-950/50 border border-slate-200/80 dark:border-slate-800"
+                      >
+                        <div className={`text-[11px] font-semibold uppercase tracking-wide mb-2 ${category.accentTextClass}`}>
+                          {category.label}
+                        </div>
+                        <div className="space-y-1">
+                          {category.indices.map((idxKey) => {
+                            const meta = GLOBAL_INDEX_META[idxKey];
+                            const isSelectedIdx =
+                              activeMetric === 'globalIndex' && activeGlobalIndex === idxKey;
+                            const swatchColor = isDark
+                              ? meta.colorRampDark[4]
+                              : meta.colorRampLight[4];
+                            return (
+                              <button
+                                key={idxKey}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={isSelectedIdx}
+                                onClick={() => {
+                                  setActiveGlobalIndex(idxKey);
+                                  onMetricChange('globalIndex');
+                                  setShowMoreIndicesMenu(false);
+                                }}
+                                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-left text-xs transition-colors cursor-pointer ${
+                                  isSelectedIdx
+                                    ? 'bg-blue-700 dark:bg-blue-600 text-white font-medium'
+                                    : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-xs shrink-0 border border-black/10 dark:border-white/20"
+                                    style={{ backgroundColor: swatchColor }}
+                                  />
+                                  <span className="truncate">{meta.label}</span>
+                                </span>
+                                {isSelectedIdx && <Check className="w-3.5 h-3.5 shrink-0" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
@@ -1222,6 +1785,30 @@ export const WorldMap: React.FC<WorldMapProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {activePresetDef && (
+            <div
+              className={`inline-flex items-center gap-2 px-2.5 py-1 text-xs font-medium border rounded-md ${activePresetDef.badgeClasses}`}
+            >
+              <span
+                className="w-2 h-2 rounded-xs shrink-0"
+                style={{ backgroundColor: activePresetDef.accentColor }}
+              />
+              <span>
+                Preset: <strong>{activePresetDef.label}</strong> ({presetMatches.length})
+              </span>
+              {onClearDiscoveryPreset && (
+                <button
+                  type="button"
+                  onClick={onClearDiscoveryPreset}
+                  aria-label="Clear discovery preset highlight"
+                  className="p-0.5 hover:bg-black/5 dark:hover:bg-white/10 rounded cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+
           {onlyCulturalHubs && (
             <div className="inline-flex items-center gap-2 px-2.5 py-1 text-xs font-medium bg-violet-50 dark:bg-violet-950/50 text-violet-900 dark:text-violet-200 border border-violet-200 dark:border-violet-800 rounded-md">
               <Film className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
@@ -1475,6 +2062,60 @@ export const WorldMap: React.FC<WorldMapProps> = ({
         </div>
       )}
 
+      {/* Active Global Index Context & Top 5 Leaders Bar */}
+      {activeMetric === 'globalIndex' && (() => {
+        const meta = GLOBAL_INDEX_META[activeGlobalIndex];
+        const categoryMeta = GLOBAL_INDEX_CATEGORIES.find((c) => c.id === meta.category);
+        return (
+          <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 bg-blue-50/40 dark:bg-slate-900/80 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded border border-slate-200/80 dark:border-slate-700 ${
+                  categoryMeta?.accentBgClass ?? ''
+                } ${categoryMeta?.accentTextClass ?? ''}`}
+              >
+                {categoryMeta?.label}
+              </span>
+              <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                {meta.label}
+              </span>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                · {meta.source}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowMoreIndicesMenu(true)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-400 bg-white dark:bg-slate-950 border border-blue-200 dark:border-blue-800 rounded hover:border-blue-500 cursor-pointer whitespace-nowrap"
+              >
+                <span>Switch Index</span>
+                <ChevronDown className="w-3 h-3" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mr-0.5">
+                Top 5:
+              </span>
+              {topGlobalIndexNations.map((nation, idx) => (
+                <button
+                  key={nation.iso3}
+                  type="button"
+                  onClick={() => onSelectCountry(nation)}
+                  className="inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-md hover:border-blue-600 dark:hover:border-blue-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <span className="font-mono text-slate-400">#{idx + 1}</span>
+                  <span aria-hidden="true">{iso2ToFlag(nation.iso2)}</span>
+                  <span>{nation.name}</span>
+                  <span className="font-mono tabular-nums text-blue-700 dark:text-blue-400">
+                    {nation.globalIndices[activeGlobalIndex].rawDisplay}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Interactive SVG Canvas (3D Globe OR 2D Flat Map) */}
       <div
         className={`relative select-none overflow-hidden touch-none ${
@@ -1542,6 +2183,15 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 <feMergeNode in="SourceGraphic" />
               </feMerge>
             </filter>
+
+            {/* Directional glow for Global Impact Footprint arcs */}
+            <filter id="impact-glow" x="-25%" y="-25%" width="150%" height="150%">
+              <feGaussianBlur stdDeviation="2.2" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
           </defs>
 
           <g
@@ -1602,20 +2252,26 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 country.leadership.conflictStatus === selectedConflict;
               const matchesCulturalHub =
                 !country || !onlyCulturalHubs || country.softPowerBreakdown.isCulturalCinemaHub;
+              const matchesDiscoveryPreset =
+                !country || !presetMemberSet || presetMemberSet.has(country.iso3);
               const isHighlighted =
                 matchesRegion &&
                 matchesInfluence &&
                 matchesAlliance &&
                 matchesCustomBloc &&
                 matchesConflict &&
-                matchesCulturalHub;
-              const isSelected = Boolean(country && selectedIso3 === country.iso3);
+                matchesCulturalHub &&
+                matchesDiscoveryPreset;
+              const isSelected = Boolean(
+                country && (selectedIso3 === country.iso3 || focusedSearchIso3 === country.iso3)
+              );
               const isVisitorHighlighted = Boolean(country && country.iso3 === visitorIso3);
               const isHovered = Boolean(country && hoveredCountry?.iso3 === country.iso3);
               const isAllianceMember = Boolean(country && allianceMemberSet?.has(country.iso3));
               const isCustomBlocMember = Boolean(
                 country && customBlocMemberSet?.has(country.iso3)
               );
+              const isPresetMember = Boolean(country && presetMemberSet?.has(country.iso3));
               const isHighlightedCulturalHub = Boolean(
                 onlyCulturalHubs && country?.softPowerBreakdown.isCulturalCinemaHub
               );
@@ -1636,6 +2292,12 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                   fill = getDemographicColor(country, activeDemoMetric, isDark);
                 } else if (activeMetric === 'spaceTech') {
                   fill = getSpaceTechColor(country, activeSpaceTechMetric, isDark);
+                } else if (activeMetric === 'globalIndex') {
+                  fill = getGlobalIndexColor(
+                    country.globalIndices[activeGlobalIndex].score,
+                    activeGlobalIndex,
+                    isDark
+                  );
                 } else {
                   fill = getSequentialColor(country[activeMetric], activeMetric, isDark);
                 }
@@ -1649,31 +2311,34 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                   ? isDark
                     ? '#F8FAFC'
                     : '#0F172A'
-                  : isHovered
-                    ? viewMode === 'globe'
-                      ? '#38BDF8'
-                      : isDark
-                        ? '#E2E8F0'
-                        : '#1E293B'
-                    : isHighlightedCulturalHub
-                      ? isDark
-                        ? '#A78BFA'
-                        : '#7C3AED'
-                      : isAllianceMember && activeAllianceDef
-                        ? activeAllianceDef.color
-                        : isCustomBlocMember
-                          ? '#14B8A6'
-                          : viewMode === 'globe'
-                            ? isDark
-                              ? '#38BDF8'
-                              : '#FFFFFF'
-                            : isDark
-                              ? '#0F172A'
-                              : '#FFFFFF';
+                  : isPresetMember && activePresetDef
+                    ? activePresetDef.accentColor
+                    : isHovered
+                      ? viewMode === 'globe'
+                        ? '#38BDF8'
+                        : isDark
+                          ? '#E2E8F0'
+                          : '#1E293B'
+                      : isHighlightedCulturalHub
+                        ? isDark
+                          ? '#A78BFA'
+                          : '#7C3AED'
+                        : isAllianceMember && activeAllianceDef
+                          ? activeAllianceDef.color
+                          : isCustomBlocMember
+                            ? '#14B8A6'
+                            : viewMode === 'globe'
+                              ? isDark
+                                ? '#38BDF8'
+                                : '#FFFFFF'
+                              : isDark
+                                ? '#0F172A'
+                                : '#FFFFFF';
 
               const strokeOpacity =
                 isVisitorHighlighted ||
                 isSelected ||
+                isPresetMember ||
                 isHovered ||
                 isAllianceMember ||
                 isCustomBlocMember ||
@@ -1688,14 +2353,16 @@ export const WorldMap: React.FC<WorldMapProps> = ({
               const baseStrokeWidth = isVisitorHighlighted
                 ? 2.2
                 : isSelected
-                  ? 1.7
-                  : isHovered
-                    ? 1.35
-                    : isAllianceMember || isCustomBlocMember || isHighlightedCulturalHub
-                      ? 1.1
-                      : viewMode === 'globe'
-                        ? 0.65
-                        : 0.55;
+                  ? 1.9
+                  : isPresetMember
+                    ? 1.45
+                    : isHovered
+                      ? 1.35
+                      : isAllianceMember || isCustomBlocMember || isHighlightedCulturalHub
+                        ? 1.1
+                        : viewMode === 'globe'
+                          ? 0.65
+                          : 0.55;
 
               const scaledStrokeWidth =
                 viewMode === 'flat' ? baseStrokeWidth / Math.sqrt(zoom) : baseStrokeWidth;
@@ -1711,7 +2378,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                   strokeWidth={scaledStrokeWidth}
                   filter={
                     viewMode === 'globe' &&
-                    (isHovered || isSelected || isHighlightedCulturalHub)
+                    (isHovered || isSelected || isPresetMember || isHighlightedCulturalHub)
                       ? 'url(#border-glow)'
                       : undefined
                   }
@@ -2012,6 +2679,144 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 })}
               </g>
             )}
+
+            {/* Global Impact & Influence Footprint Directional Arcs Overlay */}
+            {showImpactArcs && impactOriginCountry && (
+              <g>
+                {projectedImpactData.arcs.map(({ link, partner, d, targetPoint }) => {
+                  const pillarMeta = IMPACT_PILLAR_MAP[link.pillar];
+                  const isActive =
+                    selectedImpactLink?.partnerIso3 === link.partnerIso3 &&
+                    selectedImpactLink?.pillar === link.pillar;
+                  const factor = viewMode === 'flat' ? Math.sqrt(zoom) : 1;
+                  const strokeColor = isDark ? pillarMeta.strokeDark : pillarMeta.strokeLight;
+                  const glowColor = isDark ? pillarMeta.glowDark : pillarMeta.glowLight;
+                  const strokeWidthBase =
+                    (1.45 + (link.intensity / 100) * 1.15) * (isActive ? 1.45 : 1);
+
+                  return (
+                    <g key={`${link.pillar}-${link.partnerIso3}`}>
+                      {d && (
+                        <>
+                          {/* Wide invisible click target along arc */}
+                          <path
+                            d={d}
+                            fill="none"
+                            stroke="transparent"
+                            strokeWidth={10 / factor}
+                            strokeLinecap="round"
+                            className="cursor-pointer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedChokepoint(null);
+                              setSelectedAirHub(null);
+                              setSelectedLandCorridor(null);
+                              setSelectedImpactLink(isActive ? null : link);
+                            }}
+                          />
+                          {/* Soft luminous arc halo */}
+                          <path
+                            d={d}
+                            fill="none"
+                            stroke={glowColor}
+                            strokeOpacity={isActive ? 0.72 : isDark ? 0.36 : 0.28}
+                            strokeWidth={(strokeWidthBase * 2.15) / factor}
+                            strokeLinecap="round"
+                            filter="url(#impact-glow)"
+                            pointerEvents="none"
+                          />
+                          {/* Directional core arc */}
+                          <path
+                            d={d}
+                            fill="none"
+                            stroke={strokeColor}
+                            strokeOpacity={isActive ? 1 : 0.92}
+                            strokeWidth={strokeWidthBase / factor}
+                            strokeLinecap="round"
+                            className="air-route-flow"
+                            pointerEvents="none"
+                          />
+                        </>
+                      )}
+
+                      {targetPoint && (
+                        <g
+                          transform={`translate(${targetPoint.x}, ${targetPoint.y})`}
+                          className="cursor-pointer"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedChokepoint(null);
+                            setSelectedAirHub(null);
+                            setSelectedLandCorridor(null);
+                            setSelectedImpactLink(isActive ? null : link);
+                          }}
+                        >
+                          {/* Directional arrowhead oriented along arc arrival tangent */}
+                          <polygon
+                            points={`${-8.5 / factor},${-3.8 / factor} ${-1.5 / factor},0 ${-8.5 / factor},${3.8 / factor}`}
+                            transform={`rotate(${targetPoint.angleDeg})`}
+                            fill={strokeColor}
+                            stroke={isDark ? '#0F172A' : '#FFFFFF'}
+                            strokeWidth={0.75 / factor}
+                          />
+                          <circle
+                            r={(isActive ? 9.5 : 6.8) / factor}
+                            fill={glowColor}
+                            fillOpacity={isActive ? 0.38 : 0.22}
+                          />
+                          <circle
+                            r={(isActive ? 4.8 : 3.6) / factor}
+                            fill={strokeColor}
+                            stroke={isDark ? '#0F172A' : '#FFFFFF'}
+                            strokeWidth={1.3 / factor}
+                          />
+                          <text
+                            y={-8.5 / factor}
+                            textAnchor="middle"
+                            style={{ fontSize: `${8.6 / factor}px` }}
+                            className="fill-slate-900 dark:fill-slate-100 font-semibold pointer-events-none select-none"
+                          >
+                            {partner.name}
+                          </text>
+                        </g>
+                      )}
+                    </g>
+                  );
+                })}
+
+                {/* Prominent Origin Pulse Beacon */}
+                {projectedImpactData.originPoint && (
+                  <g
+                    transform={`translate(${projectedImpactData.originPoint.x}, ${projectedImpactData.originPoint.y})`}
+                    className="cursor-pointer"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectCountry(impactOriginCountry);
+                    }}
+                  >
+                    <circle
+                      r={14 / (viewMode === 'flat' ? Math.sqrt(zoom) : 1)}
+                      fill={isDark ? '#818CF8' : '#4338CA'}
+                      fillOpacity={0.28}
+                      filter="url(#impact-glow)"
+                    />
+                    <circle
+                      r={8 / (viewMode === 'flat' ? Math.sqrt(zoom) : 1)}
+                      fill="none"
+                      stroke={isDark ? '#C7D2FE' : '#4338CA'}
+                      strokeWidth={1.8 / (viewMode === 'flat' ? Math.sqrt(zoom) : 1)}
+                    />
+                    <circle
+                      r={4.4 / (viewMode === 'flat' ? Math.sqrt(zoom) : 1)}
+                      fill={isDark ? '#6366F1' : '#3730A3'}
+                      stroke={isDark ? '#0F172A' : '#FFFFFF'}
+                      strokeWidth={1.5 / (viewMode === 'flat' ? Math.sqrt(zoom) : 1)}
+                    />
+                  </g>
+                )}
+              </g>
+            )}
+
             {/* Always-On Visitor "Your Country" Beacon Marker */}
             {visitorCountry && projectedVisitorPin && (
               <g
@@ -2116,24 +2921,113 @@ export const WorldMap: React.FC<WorldMapProps> = ({
               </div>
             </div>
 
-            <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2">
+            <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onSelectCountry(visitorCountry)}
+                  className="flex-1 px-3 py-1.5 text-xs font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-slate-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Open Full Dossier
+                </button>
+                <button
+                  type="button"
+                  onClick={onCompareMyCountry}
+                  className="flex-1 px-3 py-1.5 text-xs font-medium text-blue-800 dark:text-blue-200 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 hover:border-blue-500 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Compare vs. Top 2
+                </button>
+              </div>
               <button
                 type="button"
-                onClick={() => onSelectCountry(visitorCountry)}
-                className="flex-1 px-3 py-1.5 text-xs font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-slate-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                onClick={() => activateImpactArcsForCountry(visitorCountry.iso3, 'all')}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-indigo-800 dark:text-indigo-200 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 hover:border-indigo-500 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
               >
-                Open Full Dossier
-              </button>
-              <button
-                type="button"
-                onClick={onCompareMyCountry}
-                className="flex-1 px-3 py-1.5 text-xs font-medium text-blue-800 dark:text-blue-200 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 hover:border-blue-500 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-              >
-                Compare vs. Top 2
+                <Orbit className="w-3.5 h-3.5 shrink-0" />
+                <span>Inspect Global Impact Footprint</span>
               </button>
             </div>
           </div>
         )}
+
+        {/* Click-Only Global Impact Partner Link Detail Card */}
+        {showImpactArcs && selectedImpactLink && impactOriginCountry && (() => {
+          const partner = countryByIso3.get(selectedImpactLink.partnerIso3);
+          if (!partner) return null;
+          const pillarMeta = IMPACT_PILLAR_MAP[selectedImpactLink.pillar];
+          return (
+            <div className="absolute top-4 left-4 z-20 w-[345px] max-w-[calc(100%-2rem)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-indigo-200 dark:border-indigo-800 rounded-xl p-4 shadow-xl">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <span
+                    className={`inline-block px-2 py-0.5 text-[10px] font-semibold rounded border ${pillarMeta.badgeClasses}`}
+                  >
+                    {pillarMeta.label}
+                  </span>
+                  <div className="mt-1.5 flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-slate-100">
+                    <span aria-hidden="true">{iso2ToFlag(impactOriginCountry.iso2)}</span>
+                    <span className="truncate">{impactOriginCountry.name}</span>
+                    <span className="text-slate-400" aria-hidden="true">→</span>
+                    <span aria-hidden="true">{iso2ToFlag(partner.iso2)}</span>
+                    <span className="truncate">{partner.name}</span>
+                  </div>
+                  <div className="text-[11px] font-medium text-slate-600 dark:text-slate-300 mt-0.5">
+                    {selectedImpactLink.relationshipLabel}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedImpactLink(null)}
+                  aria-label="Close impact link detail"
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md cursor-pointer shrink-0"
+                >
+                  <span>Close</span>
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="mt-3 py-2 px-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg flex items-center justify-between gap-3">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Influence Intensity
+                </span>
+                <div className="flex items-center gap-2">
+                  <div className="w-24 h-1.5 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${pillarMeta.barClasses}`}
+                      style={{ width: `${selectedImpactLink.intensity}%` }}
+                    />
+                  </div>
+                  <span className="text-xs font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                    {selectedImpactLink.intensity}/100
+                  </span>
+                </div>
+              </div>
+
+              <p className="mt-2.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                {selectedImpactLink.channelSummary}
+              </p>
+
+              <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onSelectCountry(partner)}
+                  className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-slate-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <span>Open Dossier</span>
+                  <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => activateImpactArcsForCountry(partner.iso3, activeImpactPillar)}
+                  className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-medium text-indigo-800 dark:text-indigo-200 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 hover:border-indigo-500 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Orbit className="w-3.5 h-3.5 shrink-0" />
+                  <span>Inspect From Here</span>
+                </button>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Clickable Rail & Highway Corridor Info Card Overlay */}
         {showLandRoutes && selectedLandCorridor && (
@@ -2407,6 +3301,155 @@ export const WorldMap: React.FC<WorldMapProps> = ({
 
       </div>
 
+      {/* Interactive Global Impact & Influence Footprint Control Strip */}
+      {showImpactArcs && impactFootprint && impactOriginCountry && (
+        <div className="px-5 py-3.5 border-t border-indigo-200/80 dark:border-indigo-900/60 bg-indigo-50/45 dark:bg-indigo-950/25 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-900 dark:text-indigo-200">
+                <Orbit className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <span>Global Impact Arcs:</span>
+              </span>
+
+              <select
+                value={impactOriginCountry.iso3}
+                onChange={(e) => activateImpactArcsForCountry(e.target.value, activeImpactPillar)}
+                aria-label="Select country for Global Impact Arcs"
+                className="px-2.5 py-1 text-xs font-semibold bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 rounded-md text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+              >
+                {[...countries]
+                  .sort((a, b) => a.ranks.overall - b.ranks.overall)
+                  .map((c) => (
+                    <option key={c.iso3} value={c.iso3}>
+                      {iso2ToFlag(c.iso2)} {c.name} (#{c.ranks.overall})
+                    </option>
+                  ))}
+              </select>
+
+              <span className="text-xs font-mono font-semibold tabular-nums text-indigo-800 dark:text-indigo-300">
+                Impact Score {impactFootprint.globalImpactScore}/100
+              </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                · {impactFootprint.primarySphere}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onSelectCountry(impactOriginCountry)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-indigo-500 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <span>Open Dossier</span>
+                <ArrowUpRight className="w-3 h-3 shrink-0" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowImpactArcs(false);
+                  setSelectedImpactLink(null);
+                }}
+                aria-label="Turn off Global Impact Arcs"
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md cursor-pointer"
+              >
+                <span>Hide</span>
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+
+          {/* 4 Selectable Impact Pillars + All Pillars */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveImpactPillar('all');
+                setSelectedImpactLink(null);
+              }}
+              className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                activeImpactPillar === 'all'
+                  ? 'bg-indigo-700 dark:bg-indigo-600 text-white border-indigo-700 dark:border-indigo-600'
+                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+              }`}
+            >
+              All 4 Pillars ({visibleImpactLinks.length})
+            </button>
+            {IMPACT_PILLARS.map((pillar) => {
+              const active = activeImpactPillar === pillar.id;
+              return (
+                <button
+                  key={pillar.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveImpactPillar(pillar.id);
+                    setSelectedImpactLink(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? pillar.activeChipClasses
+                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-400'
+                  }`}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{
+                      backgroundColor: active
+                        ? '#FFFFFF'
+                        : isDark
+                          ? pillar.strokeDark
+                          : pillar.strokeLight,
+                    }}
+                  />
+                  <span>{pillar.shortLabel}</span>
+                  <span className="font-mono tabular-nums opacity-80">
+                    {impactFootprint.pillarScores[pillar.id]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Clickable Partner Arc Chips */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400 mr-1">
+              Click any partner arc or chip to inspect:
+            </span>
+            {visibleImpactLinks.map((link) => {
+              const partner = countryByIso3.get(link.partnerIso3);
+              if (!partner) return null;
+              const isSelected =
+                selectedImpactLink?.partnerIso3 === link.partnerIso3 &&
+                selectedImpactLink?.pillar === link.pillar;
+              const pMeta = IMPACT_PILLAR_MAP[link.pillar];
+              return (
+                <button
+                  key={`${link.pillar}-${link.partnerIso3}`}
+                  type="button"
+                  onClick={() => {
+                    setSelectedImpactLink(isSelected ? null : link);
+                    const targetCoords = coordsByIso3.get(partner.iso3);
+                    if (targetCoords && viewMode === 'globe') {
+                      animateGlobeToCoords(targetCoords, Math.max(zoom, 1.15));
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                    isSelected
+                      ? pMeta.activeChipClasses
+                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                  }`}
+                >
+                  <span aria-hidden="true">{iso2ToFlag(partner.iso2)}</span>
+                  <span>{partner.name}</span>
+                  <span className="font-mono tabular-nums text-[10px] opacity-75">
+                    {link.intensity}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Quick Rail & Highway Corridors Selector Strip when Land Transport layer is active */}
       {showLandRoutes && (
         <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-amber-50/40 dark:bg-amber-950/20 flex flex-wrap items-center gap-1.5">
@@ -2527,7 +3570,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
       )}
 
       {/* Beginner-Friendly Plain-English Legend Bar */}
-      <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5">
+      <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-b-xl space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <p className="text-slate-700 dark:text-slate-300">
             <span className="font-semibold text-slate-900 dark:text-slate-100">How to read this map: </span>
@@ -2537,7 +3580,9 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 ? DEMOGRAPHIC_SUBMETRICS[activeDemoMetric].guide
                 : activeMetric === 'spaceTech'
                   ? SPACE_TECH_SUBMETRICS[activeSpaceTechMetric].guide
-                  : METRIC_GUIDES[activeMetric]}
+                  : activeMetric === 'globalIndex'
+                    ? GLOBAL_INDEX_META[activeGlobalIndex].guide
+                    : METRIC_GUIDES[activeMetric]}
           </p>
           <span className="text-slate-500 dark:text-slate-400 font-mono tabular-nums shrink-0">
             {countries.length} sovereign nations mapped

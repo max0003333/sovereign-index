@@ -5,6 +5,7 @@ import {
   Compass,
   Film,
   Gamepad2,
+  Layers,
   MapPin,
   Music,
   Plane,
@@ -18,6 +19,11 @@ import {
 } from 'lucide-react';
 import { ComputedCountry } from '../types';
 import { formatVisitors } from '../data/softPowerData';
+import {
+  GLOBAL_INDEX_CATEGORIES,
+  GLOBAL_INDEX_KEYS,
+  GLOBAL_INDEX_META,
+} from '../data/globalIndicesData';
 import {
   formatBudget,
   formatCount,
@@ -38,7 +44,7 @@ interface NationComparatorProps {
   isDark: boolean;
 }
 
-type TableFilter = 'all' | 'softPower' | 'military' | 'economy';
+type TableFilter = 'all' | 'globalIndices' | 'softPower' | 'military' | 'economy';
 
 const SERIES_COLORS = ['#1D4ED8', '#0F766E', '#BE123C', '#7C3AED'];
 
@@ -135,7 +141,7 @@ export const NationComparator: React.FC<NationComparatorProps> = ({
 
   interface ComparisonRow {
     label: string;
-    group: 'economy' | 'softPower' | 'military';
+    group: 'economy' | 'softPower' | 'military' | 'globalIndices';
     format: (c: ComputedCountry) => string;
     numeric?: (c: ComputedCountry) => number;
     icon?: React.ReactNode;
@@ -268,6 +274,16 @@ export const NationComparator: React.FC<NationComparatorProps> = ({
       icon: <Atom className="w-3.5 h-3.5 text-slate-400 shrink-0" />,
       format: (c) => formatNuclearCell(c),
     },
+
+    // Global Indices (All 14 across 4 domains)
+    ...GLOBAL_INDEX_KEYS.map((idxKey) => ({
+      label: GLOBAL_INDEX_META[idxKey].label,
+      group: 'globalIndices' as const,
+      icon: <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" />,
+      format: (c: ComputedCountry) =>
+        `${c.globalIndices[idxKey].rawDisplay} (#${c.globalIndexRanks[idxKey]})`,
+      numeric: (c: ComputedCountry) => c.globalIndices[idxKey].score,
+    })),
   ];
 
   const visibleRows = useMemo(() => {
@@ -623,13 +639,14 @@ export const NationComparator: React.FC<NationComparatorProps> = ({
                 <div
                   role="tablist"
                   aria-label="Filter comparison indicators"
-                  className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg"
+                  className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg overflow-x-auto max-w-full"
                 >
                   {(
                     [
                       { id: 'all', label: 'All Metrics' },
-                      { id: 'softPower', label: 'Soft Power & Culture' },
-                      { id: 'military', label: 'Military Breakdown' },
+                      { id: 'globalIndices', label: 'Global Indices (14)' },
+                      { id: 'softPower', label: 'Soft Power' },
+                      { id: 'military', label: 'Military' },
                       { id: 'economy', label: 'Economy' },
                     ] as const
                   ).map((tab) => (
@@ -917,6 +934,110 @@ export const NationComparator: React.FC<NationComparatorProps> = ({
                   })}
                 </div>
               </div>
+            </div>
+          </section>
+
+          {/* Direct Global Indices Scorecard Side-by-Side Comparison */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Side-by-Side Global Indices Comparison (14 Benchmarks)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Normalized 0–100 comparison with native raw scores and global ranks across Human &amp; Social, Governance, Innovation &amp; Cyber, and Climate &amp; Sustainability.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                {selectedCountries.map((c, idx) => (
+                  <span
+                    key={`idx-legend-${c.iso3}`}
+                    className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300"
+                  >
+                    <span
+                      className="w-2 h-2 rounded-xs shrink-0"
+                      style={{ backgroundColor: SERIES_COLORS[idx % SERIES_COLORS.length] }}
+                    />
+                    <span className="font-medium">{c.name}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-px bg-slate-200 dark:bg-slate-800">
+              {GLOBAL_INDEX_CATEGORIES.map((category) => (
+                <div key={category.id} className="bg-white dark:bg-slate-900 p-5 space-y-4">
+                  <div>
+                    <div className={`text-xs font-semibold ${category.accentTextClass}`}>
+                      {category.label}
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      {category.description}
+                    </p>
+                  </div>
+
+                  <div className="space-y-4">
+                    {category.indices.map((idxKey) => {
+                      const meta = GLOBAL_INDEX_META[idxKey];
+                      const maxScore = Math.max(
+                        ...selectedCountries.map((c) => c.globalIndices[idxKey].score)
+                      );
+                      return (
+                        <div key={idxKey} className="space-y-2">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-medium text-slate-900 dark:text-slate-100">
+                              {meta.label}
+                            </span>
+                            <span className="text-[10px] text-slate-400 shrink-0">
+                              {meta.source}
+                            </span>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            {selectedCountries.map((c, idx) => {
+                              const val = c.globalIndices[idxKey];
+                              const rank = c.globalIndexRanks[idxKey];
+                              const color = SERIES_COLORS[idx % SERIES_COLORS.length];
+                              const isLead =
+                                selectedCountries.length > 1 && val.score === maxScore;
+                              return (
+                                <div key={`${idxKey}-${c.iso3}`}>
+                                  <div className="flex items-center justify-between gap-2 text-[11px] mb-0.5">
+                                    <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+                                      <span aria-hidden="true">{iso2ToFlag(c.iso2)}</span>
+                                      <span className={isLead ? 'font-semibold text-slate-900 dark:text-slate-100' : ''}>
+                                        {c.iso3}
+                                      </span>
+                                    </span>
+                                    <span
+                                      className={`font-mono tabular-nums ${
+                                        isLead
+                                          ? 'font-semibold text-blue-700 dark:text-blue-400'
+                                          : 'text-slate-600 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      {val.rawDisplay} · {val.score.toFixed(0)}/100 (#{rank})
+                                    </span>
+                                  </div>
+                                  <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                                    <div
+                                      className="h-full rounded-full"
+                                      style={{
+                                        width: `${Math.max(4, Math.min(100, val.score))}%`,
+                                        backgroundColor: color,
+                                      }}
+                                    />
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
           </section>
         </>

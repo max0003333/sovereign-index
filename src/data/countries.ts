@@ -8,6 +8,7 @@ import { buildAviationProfileRaw } from './aviationData';
 import { buildDemographicsProfileRaw } from './demographicsData';
 import { buildSpaceTechProfileRaw } from './spaceTechData';
 import { buildLandTransportProfileRaw } from './landTransportData';
+import { buildGlobalIndicesProfile } from './globalIndicesData';
 
 type RawCountryTuple = [
   iso3: string,
@@ -368,6 +369,41 @@ const BASE_COUNTRIES: CountryRecord[] = RAW_COUNTRIES.map((row) => {
     livingRaw.lifeExpectancy
   );
 
+  const aviation = buildAviationProfileRaw(
+    row[0],
+    row[3],
+    row[5],
+    row[4],
+    row[7],
+    row[6],
+    row[9],
+    row[14],
+    softPowerBreakdown.tourismAppeal.annualVisitorsM
+  );
+  const resources = buildResourceProfile(row[0], row[4], row[7], row[9]);
+  const spaceTech = buildSpaceTechProfileRaw(
+    row[0],
+    row[3],
+    row[4],
+    row[7],
+    row[9],
+    row[10],
+    row[17]
+  );
+  const globalIndices = buildGlobalIndicesProfile({
+    iso3: row[0],
+    region: row[4],
+    perCapitaUsd: row[9],
+    gdpBillions: row[7],
+    softPowerScore: row[14],
+    educationPillar: row[17],
+    living: livingRaw,
+    leadership,
+    aviation,
+    spaceTech,
+    resources,
+  });
+
   return {
     iso3: row[0],
     iso2: row[1],
@@ -391,17 +427,7 @@ const BASE_COUNTRIES: CountryRecord[] = RAW_COUNTRIES.map((row) => {
     },
     demographics,
     trade: buildTradeProfile(row[0], row[4], row[7], row[9]),
-    aviation: buildAviationProfileRaw(
-      row[0],
-      row[3],
-      row[5],
-      row[4],
-      row[7],
-      row[6],
-      row[9],
-      row[14],
-      softPowerBreakdown.tourismAppeal.annualVisitorsM
-    ),
+    aviation,
     landTransport: buildLandTransportProfileRaw(
       row[0],
       row[4],
@@ -410,17 +436,10 @@ const BASE_COUNTRIES: CountryRecord[] = RAW_COUNTRIES.map((row) => {
       row[9],
       demographics.urbanPct
     ),
-    resources: buildResourceProfile(row[0], row[4], row[7], row[9]),
-    spaceTech: buildSpaceTechProfileRaw(
-      row[0],
-      row[3],
-      row[4],
-      row[7],
-      row[9],
-      row[10],
-      row[17]
-    ),
+    resources,
+    spaceTech,
     projections: buildProjectionsRaw(row[0], row[4], row[7], row[8], row[6]),
+    globalIndices,
     softPowerScore: row[14],
     softPowerPillars: {
       diplomacy: row[15],

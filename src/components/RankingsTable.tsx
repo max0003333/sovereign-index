@@ -1,10 +1,23 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpDown, Check, Plus, Search, X } from 'lucide-react';
-import { AllianceId, ComputedCountry, ConflictStatus, InfluenceType, Region } from '../types';
+import { ArrowDown, ArrowUp, ArrowUpDown, Check, Layers, Plus, Search, X } from 'lucide-react';
+import {
+  AllianceId,
+  ComputedCountry,
+  ConflictStatus,
+  GlobalIndexCategory,
+  GlobalIndexKey,
+  InfluenceType,
+  Region,
+} from '../types';
 import { INFLUENCE_TYPES, REGIONS } from '../data/countries';
 import { ALLIANCE_MAP, ALLIANCES } from '../data/alliances';
 import { CONFLICT_COLORS, CONFLICT_STATUSES } from '../data/countryProfiles';
 import { getLgbtqBadgeClasses } from '../data/demographicsData';
+import {
+  GLOBAL_INDEX_CATEGORIES,
+  GLOBAL_INDEX_KEYS,
+  GLOBAL_INDEX_META,
+} from '../data/globalIndicesData';
 import {
   formatGdp,
   formatPerCapita,
@@ -13,7 +26,7 @@ import {
   iso2ToFlag,
 } from '../utils/metrics';
 
-type TableMode = 'power' | 'demographics';
+type TableMode = 'power' | 'demographics' | 'indices';
 
 type SortField =
   | 'overallStrength'
@@ -26,7 +39,8 @@ type SortField =
   | 'medianAge'
   | 'singleAdultPct'
   | 'urbanPct'
-  | 'lgbtqEqualityScore';
+  | 'lgbtqEqualityScore'
+  | GlobalIndexKey;
 
 interface RankingsTableProps {
   countries: ComputedCountry[];
@@ -64,10 +78,18 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
   onViewAllClick,
 }) => {
   const [tableMode, setTableMode] = useState<TableMode>('power');
+  const [activeIndexCategory, setActiveIndexCategory] = useState<GlobalIndexCategory>('humanSocial');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortField, setSortField] = useState<SortField>('overallStrength');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [pageSize, setPageSize] = useState<number>(compactLimit ?? 30);
+
+  const activeCategoryMeta = useMemo(
+    () =>
+      GLOBAL_INDEX_CATEGORIES.find((cat) => cat.id === activeIndexCategory) ??
+      GLOBAL_INDEX_CATEGORIES[0],
+    [activeIndexCategory]
+  );
 
   const handleModeSwitch = (nextMode: TableMode) => {
     setTableMode(nextMode);
@@ -80,6 +102,11 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
         setSortField('singleAdultPct');
         setSortDir('desc');
       }
+    } else if (nextMode === 'indices') {
+      if (!activeCategoryMeta.indices.includes(sortField as GlobalIndexKey) && sortField !== 'name') {
+        setSortField(activeCategoryMeta.indices[0]);
+        setSortDir('desc');
+      }
     } else {
       if (
         !['overallStrength', 'gdpBillions', 'perCapitaUsd', 'militaryScore', 'softPowerScore', 'name'].includes(
@@ -90,6 +117,23 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
         setSortDir('desc');
       }
     }
+  };
+
+  const handleCategorySwitch = (catId: GlobalIndexCategory) => {
+    setActiveIndexCategory(catId);
+    const cat = GLOBAL_INDEX_CATEGORIES.find((c) => c.id === catId);
+    if (cat && !cat.indices.includes(sortField as GlobalIndexKey)) {
+      setSortField(cat.indices[0]);
+      setSortDir('desc');
+    }
+  };
+
+  const handleDirectIndexSelect = (idxKey: GlobalIndexKey) => {
+    const meta = GLOBAL_INDEX_META[idxKey];
+    setTableMode('indices');
+    setActiveIndexCategory(meta.category);
+    setSortField(idxKey);
+    setSortDir('desc');
   };
 
   const handleSort = (field: SortField) => {
@@ -122,6 +166,9 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
     });
 
     const getNumericVal = (c: ComputedCountry, field: Exclude<SortField, 'name'>): number => {
+      if ((GLOBAL_INDEX_KEYS as string[]).includes(field)) {
+        return c.globalIndices[field as GlobalIndexKey].score;
+      }
       switch (field) {
         case 'medianAge':
           return c.demographics.medianAge;
@@ -131,8 +178,20 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
           return c.demographics.urbanPct;
         case 'lgbtqEqualityScore':
           return c.demographics.lgbtqEqualityScore;
+        case 'overallStrength':
+          return c.overallStrength;
+        case 'gdpBillions':
+          return c.gdpBillions;
+        case 'perCapitaUsd':
+          return c.perCapitaUsd;
+        case 'militaryScore':
+          return c.militaryScore;
+        case 'softPowerScore':
+          return c.softPowerScore;
+        case 'populationM':
+          return c.populationM;
         default:
-          return c[field];
+          return c.overallStrength;
       }
     };
 
@@ -227,6 +286,20 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
                 }`}
               >
                 Demographics &amp; Society
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tableMode === 'indices'}
+                onClick={() => handleModeSwitch('indices')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  tableMode === 'indices'
+                    ? 'bg-blue-700 dark:bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5 shrink-0" />
+                <span>Global Indices (14)</span>
               </button>
             </div>
           </div>
@@ -350,6 +423,63 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
             );
           })}
         </div>
+
+        {/* Global Indices Category & Quick Index Switcher */}
+        {tableMode === 'indices' && (
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400 mr-1">
+                Index Category:
+              </span>
+              {GLOBAL_INDEX_CATEGORIES.map((cat) => {
+                const active = activeIndexCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => handleCategorySwitch(cat.id)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
+                        : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-400'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <label
+                htmlFor="rankings-global-index-jump"
+                className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap"
+              >
+                Rank by:
+              </label>
+              <select
+                id="rankings-global-index-jump"
+                value={
+                  (GLOBAL_INDEX_KEYS as string[]).includes(sortField)
+                    ? sortField
+                    : activeCategoryMeta.indices[0]
+                }
+                onChange={(e) => handleDirectIndexSelect(e.target.value as GlobalIndexKey)}
+                className="px-2.5 py-1.5 text-xs font-medium bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600/30 cursor-pointer"
+              >
+                {GLOBAL_INDEX_CATEGORIES.map((cat) => (
+                  <optgroup key={cat.id} label={cat.label}>
+                    {cat.indices.map((idxKey) => (
+                      <option key={idxKey} value={idxKey}>
+                        {GLOBAL_INDEX_META[idxKey].label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Data Table */}
@@ -434,7 +564,7 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
                     <th className="py-3 px-3 hidden lg:table-cell whitespace-nowrap">Influence Type</th>
                     <th className="py-3 px-3 hidden xl:table-cell whitespace-nowrap">Status</th>
                   </>
-                ) : (
+                ) : tableMode === 'demographics' ? (
                   <>
                     <th className="py-3 px-3 text-right">
                       <button
@@ -483,6 +613,33 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
                       </button>
                     </th>
                   </>
+                ) : (
+                  <>
+                    {activeCategoryMeta.indices.map((idxKey) => {
+                      const meta = GLOBAL_INDEX_META[idxKey];
+                      return (
+                        <th key={idxKey} className="py-3 px-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleSort(idxKey)}
+                            className="inline-flex items-center justify-end gap-1.5 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap ml-auto"
+                            title={`${meta.label} (${meta.source})`}
+                          >
+                            {meta.shortLabel} {renderSortIcon(idxKey)}
+                          </button>
+                        </th>
+                      );
+                    })}
+                    <th className="py-3 px-3 text-right hidden lg:table-cell">
+                      <button
+                        type="button"
+                        onClick={() => handleSort('overallStrength')}
+                        className="inline-flex items-center justify-end gap-1.5 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap ml-auto"
+                      >
+                        Overall Power {renderSortIcon('overallStrength')}
+                      </button>
+                    </th>
+                  </>
                 )}
                 <th className="py-3 pl-2 pr-5 text-right w-24 whitespace-nowrap">Compare</th>
               </tr>
@@ -497,7 +654,12 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
                   sortDir === 'desc' &&
                   !hasFilters
                     ? c.ranks.overall
-                    : index + 1;
+                    : tableMode === 'indices' &&
+                        (GLOBAL_INDEX_KEYS as string[]).includes(sortField) &&
+                        sortDir === 'desc' &&
+                        !hasFilters
+                      ? c.globalIndexRanks[sortField as GlobalIndexKey]
+                      : index + 1;
 
                 return (
                   <tr
@@ -600,7 +762,7 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
                           </span>
                         </td>
                       </>
-                    ) : (
+                    ) : tableMode === 'demographics' ? (
                       <>
                         <td className="py-3 px-3 text-right whitespace-nowrap">
                           <div className="font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-slate-100">
@@ -658,6 +820,49 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
                               #{c.demographics.lgbtqEqualityRank}
                             </span>
                           </div>
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        {activeCategoryMeta.indices.map((idxKey) => {
+                          const val = c.globalIndices[idxKey];
+                          const rank = c.globalIndexRanks[idxKey];
+                          const meta = GLOBAL_INDEX_META[idxKey];
+                          const isPrimarySort = sortField === idxKey;
+                          return (
+                            <td
+                              key={idxKey}
+                              className={`py-3 px-3 text-right whitespace-nowrap ${
+                                isPrimarySort ? 'bg-blue-50/40 dark:bg-blue-950/20' : ''
+                              }`}
+                            >
+                              <div className="inline-flex flex-col items-end gap-1">
+                                <div className="flex items-baseline gap-1.5">
+                                  <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                                    {val.rawDisplay}
+                                  </span>
+                                  <span className="font-mono text-[10px] tabular-nums text-slate-400 dark:text-slate-500">
+                                    #{rank}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <div className="w-14 h-1.5 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+                                    <div
+                                      className={`h-full ${meta.barColorClass}`}
+                                      style={{ width: `${Math.min(100, val.score)}%` }}
+                                    />
+                                  </div>
+                                  <span className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400 w-6 text-right">
+                                    {val.score.toFixed(0)}
+                                  </span>
+                                </div>
+                              </div>
+                            </td>
+                          );
+                        })}
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300 hidden lg:table-cell whitespace-nowrap">
+                          {c.overallStrength.toFixed(1)}{' '}
+                          <span className="text-[11px] text-slate-400">(#{c.ranks.overall})</span>
                         </td>
                       </>
                     )}
