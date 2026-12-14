@@ -418,4 +418,4 @@ export type MapMetric =
   | 'spaceTech'
   | 'globalIndex';
 
-export type ActiveView = 'atlas' | 'rankings' | 'alliances' | 'matrix' | 'compare';
+export type ActiveView = 'atlas' | 'rankings' | 'alliances' | 'matrix' | 'tiers' | 'compare';

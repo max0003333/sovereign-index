@@ -53,6 +53,7 @@ import { TopRankingsSpotlight } from './components/TopRankingsSpotlight';
 import { EmbedRankingModal } from './components/EmbedRankingModal';
 import { EmbedRankingWidget } from './components/EmbedRankingWidget';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
+import { PowerTiersView } from './components/PowerTiersView';
 import { RankingChartMetric } from './utils/shareAndChart';
 import { DISCOVERY_PRESET_MAP, DiscoveryPresetId } from './utils/discoveryPresets';
 import {
@@ -71,6 +72,7 @@ const NAV_ITEMS: { id: ActiveView; label: string }[] = [
   { id: 'rankings', label: 'Rankings' },
   { id: 'alliances', label: 'Alliances' },
   { id: 'matrix', label: 'Influence Matrix' },
+  { id: 'tiers', label: 'Power Tiers' },
   { id: 'compare', label: 'Compare' },
 ];
 
@@ -637,7 +639,7 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Strict 3-Zone Top Bar Contract */}
       <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800">
-        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 lg:gap-6">
           {/* Zone 1: Single text wordmark */}
           <button
             type="button"
@@ -647,8 +649,8 @@ export default function App() {
             Sovereign Index
           </button>
 
-          {/* Zone 2: 5 concise single-line nav links */}
-          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-7">
+          {/* Zone 2: Concise single-line nav links */}
+          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-4 lg:gap-5 xl:gap-6">
             {NAV_ITEMS.map((item) => {
               const active = activeView === item.id;
               return (
@@ -1217,6 +1219,16 @@ export default function App() {
           />
         )}
 
+        {activeView === 'tiers' && (
+          <PowerTiersView
+            countries={computedCountries}
+            selectedRegion={selectedRegion}
+            onRegionChange={setSelectedRegion}
+            onSelectCountry={handleSelectCountry}
+            selectedIso3={selectedCountryIso}
+          />
+        )}
+
         {activeView === 'compare' && (
           <NationComparator
             allCountries={computedCountries}
@@ -1290,6 +1302,13 @@ export default function App() {
               className="hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
             >
               Influence Matrix
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('tiers')}
+              className="hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
+            >
+              Power Tiers
             </button>
             <button
               type="button"
