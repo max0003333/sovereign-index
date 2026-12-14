@@ -7,6 +7,7 @@ import {
   LivingStandards,
   Region,
   ResourceProfile,
+  SecurityRiskProfile,
   SpaceTechProfile,
 } from '../types';
 
@@ -48,10 +49,11 @@ export const GLOBAL_INDEX_CATEGORIES: GlobalIndexCategoryMeta[] = [
     id: 'governanceFreedom',
     label: 'Governance & Freedom',
     shortLabel: 'Governance',
-    description: 'Democratic institutions, public-sector integrity, judicial independence, and press freedom.',
+    description:
+      'Government stability, terrorism & security risk, democratic pluralism, public integrity, and rule of law.',
     accentTextClass: 'text-indigo-700 dark:text-indigo-400',
     accentBgClass: 'bg-indigo-50 dark:bg-indigo-950/40',
-    indices: ['democracy', 'cpi', 'ruleOfLawPress'],
+    indices: ['govStability', 'terrorismImpact', 'democracy', 'cpi', 'ruleOfLawPress'],
   },
   {
     id: 'innovationCyber',
@@ -176,6 +178,34 @@ export const GLOBAL_INDEX_META: Record<GlobalIndexKey, GlobalIndexMeta> = {
     legendLabels: ['<25', '40', '55', '68', '80', '88+ / 100'],
     barColorClass: 'bg-cyan-600 dark:bg-cyan-400',
   },
+  govStability: {
+    key: 'govStability',
+    category: 'governanceFreedom',
+    label: 'Government Stability & Political Resilience',
+    shortLabel: 'Gov Stability',
+    source: 'WGI / Institutional Resilience',
+    rawUnitLabel: '0–100 stability score',
+    guide:
+      'Darker emerald-teal = stronger institutional continuity, policy predictability, internal security, and political resilience.',
+    colorRampLight: ['#E2E8F0', '#FEF3C7', '#BFDBFE', '#38BDF8', '#0D9488', '#065F46'],
+    colorRampDark: ['#1E293B', '#78350F', '#1E3A8A', '#0284C7', '#14B8A6', '#34D399'],
+    legendLabels: ['<30', '48', '62', '74', '84', '90+ / 100'],
+    barColorClass: 'bg-emerald-600 dark:bg-emerald-400',
+  },
+  terrorismImpact: {
+    key: 'terrorismImpact',
+    category: 'governanceFreedom',
+    label: 'Terrorism Impact & Security Risk',
+    shortLabel: 'Terrorism Impact',
+    source: 'IEP GTI / FATF / UN Benchmarks',
+    rawUnitLabel: 'GTI 0–10 severity',
+    guide:
+      'Darker crimson = higher Global Terrorism Index impact & insurgency risk. Use quick watchlist pills below to isolate FATF or sanctioned states.',
+    colorRampLight: ['#E2E8F0', '#FEF3C7', '#FDBA74', '#F97316', '#DC2626', '#7F1D1D'],
+    colorRampDark: ['#1E293B', '#422006', '#7C2D12', '#C2410C', '#EF4444', '#FCA5A5'],
+    legendLabels: ['Low (0–15)', '25', '42', '58', '72', '82+ (Severe)'],
+    barColorClass: 'bg-rose-600 dark:bg-rose-500',
+  },
   gii: {
     key: 'gii',
     category: 'innovationCyber',
@@ -287,6 +317,166 @@ export function getGlobalIndexColor(
   const idx = Math.min(ramp.length - 1, Math.floor(ratio * ramp.length));
   return ramp[idx];
 }
+
+export type GovStabilityTierId = 'veryStable' | 'stable' | 'moderate' | 'fragile';
+
+export interface GovStabilityTierMeta {
+  id: GovStabilityTierId;
+  label: string;
+  badgeClasses: string;
+  barClasses: string;
+}
+
+export function getGovStabilityTier(score: number): GovStabilityTierMeta {
+  if (score >= 82) {
+    return {
+      id: 'veryStable',
+      label: 'Very Stable',
+      badgeClasses:
+        'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
+      barClasses: 'bg-emerald-600 dark:bg-emerald-400',
+    };
+  }
+  if (score >= 68) {
+    return {
+      id: 'stable',
+      label: 'Stable',
+      badgeClasses:
+        'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800',
+      barClasses: 'bg-sky-600 dark:bg-sky-400',
+    };
+  }
+  if (score >= 50) {
+    return {
+      id: 'moderate',
+      label: 'Moderate',
+      badgeClasses:
+        'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800',
+      barClasses: 'bg-amber-500 dark:bg-amber-400',
+    };
+  }
+  return {
+    id: 'fragile',
+    label: 'Fragile',
+    badgeClasses:
+      'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800',
+    barClasses: 'bg-rose-600 dark:bg-rose-400',
+  };
+}
+
+// Curated Government Stability & Political Resilience benchmarks (0-100)
+const GOV_STABILITY_CALIBRATION: Record<string, number> = {
+  CHE: 95.4,
+  SGP: 95.1,
+  LIE: 94.6,
+  LUX: 94.2,
+  NOR: 93.8,
+  FIN: 93.4,
+  DNK: 93.1,
+  ISL: 92.7,
+  NZL: 91.9,
+  MCO: 91.5,
+  AND: 91.2,
+  SMR: 90.8,
+  JPN: 90.5,
+  CAN: 89.8,
+  AUS: 89.5,
+  SWE: 89.2,
+  NLD: 88.9,
+  AUT: 88.6,
+  IRL: 88.3,
+  DEU: 87.4,
+  ARE: 86.9,
+  KOR: 84.8,
+  TWN: 84.3,
+  GBR: 83.9,
+  QAT: 83.6,
+  URY: 83.4,
+  PRT: 82.9,
+  BEL: 82.6,
+  CZE: 82.4,
+  EST: 82.2,
+  SVN: 82.0,
+  CRI: 81.6,
+  MLT: 81.4,
+  LTU: 81.1,
+  LVA: 80.8,
+  FRA: 80.5,
+  ESP: 80.2,
+  USA: 79.8,
+  OMN: 79.5,
+  POL: 79.3,
+  IND: 78.8,
+  SVK: 77.6,
+  HRV: 77.4,
+  CHN: 76.6,
+  SAU: 76.1,
+  CYP: 75.8,
+  MYS: 75.4,
+  CHL: 75.0,
+  BWA: 74.8,
+  ITA: 74.6,
+  VNM: 74.3,
+  GRC: 74.1,
+  IDN: 73.8,
+  HUN: 73.2,
+  ROU: 72.8,
+  KWT: 72.5,
+  BGR: 71.8,
+  MAR: 71.4,
+  PAN: 71.2,
+  BHR: 70.4,
+  BRA: 69.6,
+  KAZ: 68.8,
+  JOR: 68.4,
+  UZB: 67.6,
+  DOM: 67.2,
+  GHA: 66.8,
+  SEN: 66.2,
+  THA: 64.5,
+  PHL: 63.8,
+  ZAF: 62.8,
+  ISR: 62.4,
+  TUR: 61.9,
+  ARG: 61.2,
+  COL: 60.6,
+  PER: 59.8,
+  MEX: 58.6,
+  EGY: 57.8,
+  KEN: 57.2,
+  AZE: 56.8,
+  DZA: 56.2,
+  RUS: 54.6,
+  BGD: 53.4,
+  LKA: 54.2,
+  NPL: 52.8,
+  TUN: 51.6,
+  ECU: 49.4,
+  IRN: 43.2,
+  NGA: 41.8,
+  PAK: 39.6,
+  UKR: 36.8,
+  IRQ: 34.6,
+  VEN: 34.0,
+  ETH: 32.8,
+  LBN: 29.5,
+  PSE: 25.4,
+  LBY: 24.8,
+  NER: 24.2,
+  MLI: 23.6,
+  COD: 22.8,
+  BFA: 22.4,
+  TCD: 23.2,
+  CAF: 20.6,
+  AFG: 19.8,
+  MMR: 19.2,
+  SYR: 18.6,
+  HTI: 18.2,
+  YEM: 17.4,
+  SOM: 16.8,
+  SSD: 16.4,
+  SDN: 15.6,
+};
 
 // Calibrated overrides for major & distinctive economies
 // Fields: [hdi(0-1), happiness(0-10), literacyPct(0-100), democracy(0-10), cpi(0-100), ruleOfLawPress(0-100), gii(0-100), gci(0-100), epi(0-100), cleanEnergyPct(0-100), co2PerCapita(t), climateResilienceScore(0-100)]
@@ -433,6 +623,7 @@ export function buildGlobalIndicesProfile(params: {
   aviation: AviationProfile;
   spaceTech: SpaceTechProfile;
   resources: ResourceProfile;
+  securityRisk: SecurityRiskProfile;
 }): GlobalIndicesProfile {
   const {
     iso3,
@@ -445,6 +636,7 @@ export function buildGlobalIndicesProfile(params: {
     aviation,
     spaceTech,
     resources,
+    securityRisk,
   } = params;
 
   const cal = CALIBRATED_INDICES[iso3];
@@ -609,6 +801,49 @@ export function buildGlobalIndicesProfile(params: {
       );
   const ruleOfLawScore = clamp(Math.round((ruleOfLawRaw / 96) * 1000) / 10, 10, 99);
 
+  // 7b. Government Stability & Political Resilience Index (0–100)
+  const govStabilityCalibrated = GOV_STABILITY_CALIBRATION[iso3];
+  const systemStabilityBonus =
+    leadership.politicalSystem === 'Federal Republic' ||
+    leadership.politicalSystem === 'Parliamentary Democracy' ||
+    leadership.politicalSystem === 'Constitutional Monarchy'
+      ? 6.5
+      : leadership.politicalSystem === 'Absolute Monarchy'
+        ? 4.0
+        : leadership.politicalSystem === 'One-Party State'
+          ? 2.0
+          : leadership.politicalSystem === 'Presidential Republic' ||
+              leadership.politicalSystem === 'Semi-Presidential Republic'
+            ? 1.5
+            : -4.0;
+  const govStabilityConflictPenalty =
+    leadership.conflictStatus === 'Active Conflict'
+      ? 24
+      : leadership.conflictStatus === 'Proxy Involvement'
+        ? 11
+        : leadership.conflictStatus === 'Border Tension'
+          ? 6
+          : 0;
+  const govStabilityScore =
+    govStabilityCalibrated !== undefined
+      ? govStabilityCalibrated
+      : clamp(
+          Math.round(
+            (
+              18 +
+              (living.peaceSafetyScore / 100) * 30 +
+              (cpiRaw / 100) * 20 +
+              (ruleOfLawRaw / 100) * 15 +
+              incomeLog * 13 +
+              systemStabilityBonus -
+              govStabilityConflictPenalty +
+              jitter * 4.5
+            ) * 10
+          ) / 10,
+          14.5,
+          94.5
+        );
+
   // 8. Global Innovation Index (GII, raw 12–67.6 / 100 WIPO scale)
   const giiRaw = cal
     ? cal[6]
@@ -770,6 +1005,16 @@ export function buildGlobalIndicesProfile(params: {
       score: ruleOfLawScore,
       rawValue: ruleOfLawRaw,
       rawDisplay: `${ruleOfLawRaw} / 100`,
+    },
+    govStability: {
+      score: govStabilityScore,
+      rawValue: govStabilityScore,
+      rawDisplay: `${govStabilityScore.toFixed(1)} / 100`,
+    },
+    terrorismImpact: {
+      score: securityRisk.terrorismImpactScore,
+      rawValue: securityRisk.gtiRawScore,
+      rawDisplay: `GTI ${securityRisk.gtiRawScore.toFixed(2)} / 10`,
     },
     gii: {
       score: giiScore,

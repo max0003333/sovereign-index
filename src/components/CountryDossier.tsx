@@ -29,6 +29,7 @@ import {
   GLOBAL_INDEX_KEYS,
   GLOBAL_INDEX_META,
 } from '../data/globalIndicesData';
+import { getWatchlistStatusBadgeClasses } from '../data/securityWatchlistData';
 import {
   computeGlobalImpactFootprint,
   IMPACT_PILLAR_MAP,
@@ -191,10 +192,12 @@ export const CountryDossier: React.FC<CountryDossierProps> = ({
   const whyItMatters = buildWhyCountryMatters(country, impactFootprint, totalNations);
 
   const avgGlobalIndexScore =
-    GLOBAL_INDEX_KEYS.reduce((sum, key) => sum + country.globalIndices[key].score, 0) /
-    GLOBAL_INDEX_KEYS.length;
+    GLOBAL_INDEX_KEYS.reduce((sum, key) => {
+      const rawScore = country.globalIndices[key].score;
+      return sum + (key === 'terrorismImpact' ? 100 - rawScore : rawScore);
+    }, 0) / GLOBAL_INDEX_KEYS.length;
 
-  const top3Indices = [...GLOBAL_INDEX_KEYS]
+  const top3Indices = GLOBAL_INDEX_KEYS.filter((k) => k !== 'terrorismImpact')
     .sort((a, b) => country.globalIndexRanks[a] - country.globalIndexRanks[b])
     .slice(0, 3);
 
@@ -658,7 +661,7 @@ export const CountryDossier: React.FC<CountryDossierProps> = ({
                         : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-400'
                     }`}
                   >
-                    All 14 Indices
+                    All {GLOBAL_INDEX_KEYS.length} Indices
                   </button>
                   {GLOBAL_INDEX_CATEGORIES.map((cat) => {
                     const active = indexCategoryFilter === cat.id;
@@ -713,30 +716,69 @@ export const CountryDossier: React.FC<CountryDossierProps> = ({
                             const meta = GLOBAL_INDEX_META[idxKey];
                             const val = country.globalIndices[idxKey];
                             const rank = country.globalIndexRanks[idxKey];
+                            const isRiskMetric = idxKey === 'terrorismImpact';
                             const standing = getPercentileStanding(rank, totalNations);
+                            const sec = country.securityRisk;
 
                             return (
                               <div key={idxKey} className="px-4 py-3.5 space-y-2">
                                 <div className="flex items-start justify-between gap-3">
                                   <div className="min-w-0">
-                                    <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                                      {meta.label}
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                                        {meta.label}
+                                      </span>
+                                      {isRiskMetric && (
+                                        <span
+                                          className={`inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded-md border ${getWatchlistStatusBadgeClasses(
+                                            sec.watchlistStatus
+                                          )}`}
+                                        >
+                                          {sec.watchlistStatus}
+                                        </span>
+                                      )}
                                     </div>
                                     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                                      <span
-                                        className={
-                                          standing.isStrong
-                                            ? 'font-semibold text-emerald-700 dark:text-emerald-400'
-                                            : 'font-medium text-slate-600 dark:text-slate-300'
-                                        }
-                                      >
-                                        {standing.label}
-                                      </span>
+                                      {isRiskMetric ? (
+                                        <span
+                                          className={
+                                            sec.terrorismImpactScore >= 60
+                                              ? 'font-semibold text-rose-700 dark:text-rose-400'
+                                              : sec.terrorismImpactScore >= 35
+                                                ? 'font-medium text-amber-700 dark:text-amber-400'
+                                                : 'font-semibold text-emerald-700 dark:text-emerald-400'
+                                          }
+                                        >
+                                          {sec.terrorismImpactScore >= 65
+                                            ? 'High Severity Impact'
+                                            : sec.terrorismImpactScore >= 42
+                                              ? 'Elevated Exposure'
+                                              : sec.terrorismImpactScore >= 22
+                                                ? 'Moderate Exposure'
+                                                : 'Low Impact / Secure'}
+                                        </span>
+                                      ) : (
+                                        <span
+                                          className={
+                                            standing.isStrong
+                                              ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                                              : 'font-medium text-slate-600 dark:text-slate-300'
+                                          }
+                                        >
+                                          {standing.label}
+                                        </span>
+                                      )}
                                       <span className="text-slate-400" aria-hidden="true">·</span>
                                       <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
                                         Rank #{rank} of {totalNations}
+                                        {isRiskMetric ? ' (by severity)' : ''}
                                       </span>
                                     </div>
+                                    {isRiskMetric && (
+                                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                                        {sec.benchmarkNote}
+                                      </p>
+                                    )}
                                   </div>
 
                                   <div className="text-right shrink-0">
@@ -767,7 +809,7 @@ export const CountryDossier: React.FC<CountryDossierProps> = ({
                 {/* Collapsible Score Methodology Guide */}
                 <DeepDiveAccordion
                   id="indices-guide"
-                  title="How These 14 Scores Work"
+                  title={`How These ${GLOBAL_INDEX_KEYS.length} Scores Work`}
                   preview="Sources & explanation of normalized 0–100 bars vs. raw values"
                   isOpen={Boolean(openAccordions['indices-guide'])}
                   onToggle={toggleAccordion}

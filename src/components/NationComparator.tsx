@@ -274,15 +274,24 @@ export const NationComparator: React.FC<NationComparatorProps> = ({
       icon: <Atom className="w-3.5 h-3.5 text-slate-400 shrink-0" />,
       format: (c) => formatNuclearCell(c),
     },
+    {
+      label: 'Security Watchlist Status',
+      group: 'globalIndices',
+      icon: <Shield className="w-3.5 h-3.5 text-slate-400 shrink-0" />,
+      format: (c) => c.securityRisk.watchlistStatus,
+    },
 
-    // Global Indices (All 14 across 4 domains)
+    // Global Indices (All 16 across 4 domains)
     ...GLOBAL_INDEX_KEYS.map((idxKey) => ({
       label: GLOBAL_INDEX_META[idxKey].label,
       group: 'globalIndices' as const,
       icon: <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" />,
       format: (c: ComputedCountry) =>
         `${c.globalIndices[idxKey].rawDisplay} (#${c.globalIndexRanks[idxKey]})`,
-      numeric: (c: ComputedCountry) => c.globalIndices[idxKey].score,
+      numeric: (c: ComputedCountry) =>
+        idxKey === 'terrorismImpact'
+          ? 100 - c.globalIndices[idxKey].score
+          : c.globalIndices[idxKey].score,
     })),
   ];
 
@@ -644,7 +653,7 @@ export const NationComparator: React.FC<NationComparatorProps> = ({
                   {(
                     [
                       { id: 'all', label: 'All Metrics' },
-                      { id: 'globalIndices', label: 'Global Indices (14)' },
+                      { id: 'globalIndices', label: `Global Indices (${GLOBAL_INDEX_KEYS.length})` },
                       { id: 'softPower', label: 'Soft Power' },
                       { id: 'military', label: 'Military' },
                       { id: 'economy', label: 'Economy' },
@@ -979,9 +988,10 @@ export const NationComparator: React.FC<NationComparatorProps> = ({
                   <div className="space-y-4">
                     {category.indices.map((idxKey) => {
                       const meta = GLOBAL_INDEX_META[idxKey];
-                      const maxScore = Math.max(
-                        ...selectedCountries.map((c) => c.globalIndices[idxKey].score)
-                      );
+                      const isRiskMetric = idxKey === 'terrorismImpact';
+                      const bestScore = isRiskMetric
+                        ? Math.min(...selectedCountries.map((c) => c.globalIndices[idxKey].score))
+                        : Math.max(...selectedCountries.map((c) => c.globalIndices[idxKey].score));
                       return (
                         <div key={idxKey} className="space-y-2">
                           <div className="flex items-center justify-between gap-2 text-xs">
@@ -999,7 +1009,7 @@ export const NationComparator: React.FC<NationComparatorProps> = ({
                               const rank = c.globalIndexRanks[idxKey];
                               const color = SERIES_COLORS[idx % SERIES_COLORS.length];
                               const isLead =
-                                selectedCountries.length > 1 && val.score === maxScore;
+                                selectedCountries.length > 1 && val.score === bestScore;
                               return (
                                 <div key={`${idxKey}-${c.iso3}`}>
                                   <div className="flex items-center justify-between gap-2 text-[11px] mb-0.5">
@@ -1008,6 +1018,11 @@ export const NationComparator: React.FC<NationComparatorProps> = ({
                                       <span className={isLead ? 'font-semibold text-slate-900 dark:text-slate-100' : ''}>
                                         {c.iso3}
                                       </span>
+                                      {isRiskMetric && (
+                                        <span className="text-[10px] text-slate-400 hidden sm:inline">
+                                          · {c.securityRisk.watchlistStatus}
+                                        </span>
+                                      )}
                                     </span>
                                     <span
                                       className={`font-mono tabular-nums ${

@@ -314,6 +314,8 @@ export type GlobalIndexKey =
   | 'democracy'
   | 'cpi'
   | 'ruleOfLawPress'
+  | 'govStability'
+  | 'terrorismImpact'
   | 'gii'
   | 'gci'
   | 'aiDigitalReadiness'
@@ -322,9 +324,29 @@ export type GlobalIndexKey =
   | 'cleanEnergy'
   | 'climateRisk';
 
+export type SecurityWatchlistStatus =
+  | 'High Terrorism Impact'
+  | 'FATF Grey/Black List Monitored'
+  | 'Sanctioned / State-Sponsor Watchlist'
+  | 'Elevated Insurgency Risk'
+  | 'Low Risk / Secure';
+
+export interface SecurityRiskProfile {
+  terrorismImpactScore: number; // 0-100 GTI severity index (higher = greater impact)
+  gtiRawScore: number;          // 0.00-10.00 Global Terrorism Index raw scale
+  watchlistStatus: SecurityWatchlistStatus;
+  isHighTerrorismImpact: boolean;
+  fatfStatus:
+    | 'Black List (Call for Action)'
+    | 'Grey List (Increased Monitoring)'
+    | 'Compliant / Standard';
+  isSanctionedWatchlist: boolean;
+  benchmarkNote: string;
+}
+
 export interface GlobalIndexValue {
-  score: number;      // 0-100 normalized score (higher = stronger / better)
-  rawValue: number;   // Native scale raw metric (e.g. HDI 0.967, Happiness 7.74, CO2 t/cap)
+  score: number;      // 0-100 normalized score (higher = stronger / better, or higher impact for risk indices)
+  rawValue: number;   // Native scale raw metric (e.g. HDI 0.967, Happiness 7.74, GTI 7.82)
   rawDisplay: string; // Human-readable formatted raw score
 }
 
@@ -356,6 +378,7 @@ export interface CountryRecord {
   resources: ResourceProfile;
   projections: ProjectionsProfile;
   globalIndices: GlobalIndicesProfile;
+  securityRisk: SecurityRiskProfile;
   softPowerScore: number;      // 0-100 Global Soft Power score
   softPowerPillars: SoftPowerPillars;
   softPowerBreakdown: SoftPowerCultureBreakdown;

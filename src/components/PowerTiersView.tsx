@@ -15,6 +15,7 @@ import {
 import { ComputedCountry, Region } from '../types';
 import { REGIONS } from '../data/countries';
 import { computeGlobalImpactFootprint } from '../data/globalImpactData';
+import { getGovStabilityTier } from '../data/globalIndicesData';
 import {
   classifyPowerTier,
   computeStrategicPowerScore,
@@ -33,7 +34,8 @@ type SortField =
   | 'gdpBillions'
   | 'militaryScore'
   | 'softPowerScore'
-  | 'globalImpactScore';
+  | 'globalImpactScore'
+  | 'govStability';
 
 interface PowerTierRow {
   country: ComputedCountry;
@@ -41,6 +43,7 @@ interface PowerTierRow {
   strategicScore: number;
   strategicRank: number;
   globalImpactScore: number;
+  govStabilityScore: number;
   strategicPillar: string;
 }
 
@@ -92,6 +95,7 @@ export const PowerTiersView: React.FC<PowerTiersViewProps> = ({
         strategicScore,
         strategicRank: 0,
         globalImpactScore: impact.globalImpactScore,
+        govStabilityScore: country.globalIndices.govStability.score,
         strategicPillar,
       };
     });
@@ -209,6 +213,9 @@ export const PowerTiersView: React.FC<PowerTiersViewProps> = ({
       } else if (sortField === 'globalImpactScore') {
         aVal = a.globalImpactScore;
         bVal = b.globalImpactScore;
+      } else if (sortField === 'govStability') {
+        aVal = a.govStabilityScore;
+        bVal = b.govStabilityScore;
       }
 
       if (aVal !== bVal) {
@@ -274,7 +281,7 @@ export const PowerTiersView: React.FC<PowerTiersViewProps> = ({
               Power Tiers
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Every nation classified across four strategic power tiers weighted by Strategic Scale (GDP, military strength, population, global impact, and soft power). Click any row to open its full Country Profile.
+              Every nation classified across four strategic power tiers weighted by Strategic Scale (GDP, military strength, global impact, population, soft power, and government stability). Click any row to open its full Country Profile.
             </p>
           </div>
 
@@ -506,7 +513,7 @@ export const PowerTiersView: React.FC<PowerTiersViewProps> = ({
 
         {/* Clean Structured Hierarchy Table */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[980px]">
+          <table className="w-full text-left border-collapse min-w-[1090px]">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 <th className="py-3 pl-4 sm:pl-5 pr-2 w-14">Rank</th>
@@ -525,7 +532,7 @@ export const PowerTiersView: React.FC<PowerTiersViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleSort('strategicScore')}
-                    title="Strategic Scale Score: 30% GDP · 25% Military · 20% Global Impact · 15% Population · 10% Soft Power"
+                    title="Strategic Scale Score: 28% GDP · 24% Military · 18% Global Impact · 15% Population · 8% Soft Power · 7% Gov Stability"
                     className="inline-flex items-center justify-end gap-1 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer ml-auto"
                   >
                     <span>Composite</span>
@@ -572,15 +579,35 @@ export const PowerTiersView: React.FC<PowerTiersViewProps> = ({
                     {renderSortIcon('globalImpactScore')}
                   </button>
                 </th>
-                <th className="py-3 pl-3 pr-4 sm:pr-5 min-w-[230px]">
+                <th className="py-3 px-3 text-right whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('govStability')}
+                    title="Government Stability & Political Resilience Index (0–100)"
+                    className="inline-flex items-center justify-end gap-1 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer ml-auto"
+                  >
+                    <span>Gov Stability</span>
+                    {renderSortIcon('govStability')}
+                  </button>
+                </th>
+                <th className="py-3 pl-3 pr-4 sm:pr-5 min-w-[220px]">
                   Primary Strategic Pillar
                 </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
               {displayedRows.map((row) => {
-                const { country, tier, strategicScore, strategicRank, globalImpactScore, strategicPillar } = row;
+                const {
+                  country,
+                  tier,
+                  strategicScore,
+                  strategicRank,
+                  globalImpactScore,
+                  govStabilityScore,
+                  strategicPillar,
+                } = row;
                 const tierMeta = POWER_TIER_MAP[tier];
+                const stabilityMeta = getGovStabilityTier(govStabilityScore);
                 const isSelected = selectedIso3 === country.iso3;
                 const isIndiaHighlight = country.iso3 === 'IND';
 
@@ -685,6 +712,19 @@ export const PowerTiersView: React.FC<PowerTiersViewProps> = ({
                       </span>
                     </td>
 
+                    {/* Government Stability Badge */}
+                    <td className="py-3 px-3 text-right whitespace-nowrap">
+                      <span
+                        title={`Government Stability Rank #${country.globalIndexRanks.govStability} of 197`}
+                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-medium rounded-md border ${stabilityMeta.badgeClasses}`}
+                      >
+                        <span className="font-mono font-semibold tabular-nums">
+                          {govStabilityScore.toFixed(0)}
+                        </span>
+                        <span>{stabilityMeta.label}</span>
+                      </span>
+                    </td>
+
                     {/* Primary Strategic Pillar */}
                     <td className="py-3 pl-3 pr-4 sm:pr-5">
                       <div className="flex items-center justify-between gap-2">
@@ -700,7 +740,7 @@ export const PowerTiersView: React.FC<PowerTiersViewProps> = ({
 
               {displayedRows.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="py-12 px-6 text-center">
+                  <td colSpan={10} className="py-12 px-6 text-center">
                     <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
                       No nations match your current filters
                     </p>

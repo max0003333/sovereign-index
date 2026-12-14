@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowLeftRight,
   Code2,
+  Compass,
   Download,
   Globe2,
   Info,
@@ -53,6 +54,7 @@ import { TopRankingsSpotlight } from './components/TopRankingsSpotlight';
 import { EmbedRankingModal } from './components/EmbedRankingModal';
 import { EmbedRankingWidget } from './components/EmbedRankingWidget';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
+import { GuessCountryModal } from './components/GuessCountryModal';
 import { PowerTiersView } from './components/PowerTiersView';
 import { RankingChartMetric } from './utils/shareAndChart';
 import { DISCOVERY_PRESET_MAP, DiscoveryPresetId } from './utils/discoveryPresets';
@@ -88,6 +90,7 @@ export default function App() {
   const [showDisclaimer, setShowDisclaimer] = useState(false);
   const [showEmbedModal, setShowEmbedModal] = useState(false);
   const [showGlobalSearch, setShowGlobalSearch] = useState(false);
+  const [showGuessGame, setShowGuessGame] = useState(false);
   const [activeDiscoveryPreset, setActiveDiscoveryPreset] = useState<DiscoveryPresetId | null>(null);
   const [externalGlobalIndex, setExternalGlobalIndex] = useState<GlobalIndexKey | null>(null);
   const [mapFocusCommand, setMapFocusCommand] = useState<MapFocusCommand | null>(null);
@@ -293,15 +296,16 @@ export default function App() {
 
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
+        setShowGuessGame(false);
         setShowGlobalSearch((prev) => !prev);
-      } else if (event.key === '/' && !isEditable && !showGlobalSearch) {
+      } else if (event.key === '/' && !isEditable && !showGlobalSearch && !showGuessGame) {
         event.preventDefault();
         setShowGlobalSearch(true);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showGlobalSearch]);
+  }, [showGlobalSearch, showGuessGame]);
 
   // Lightweight non-blocking IP geolocation check on mount:
   // 1) Always locks actualVisitorRegionIso3 for locale-aware India boundaries (even if user has a manual 'My Location' override).
@@ -676,16 +680,27 @@ export default function App() {
               type="button"
               onClick={() => setShowGlobalSearch(true)}
               aria-label="Open Global Search and Discovery Presets"
-              className="inline-flex items-center justify-between gap-2 px-2.5 lg:px-3 py-2 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer lg:w-48 xl:w-56"
+              className="inline-flex items-center justify-between gap-2 px-2.5 lg:px-3 py-2 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer lg:w-44 xl:w-48"
             >
               <span className="inline-flex items-center gap-1.5 min-w-0">
                 <Search className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />
-                <span className="hidden lg:inline truncate">Search nations, hubs...</span>
+                <span className="hidden lg:inline truncate">Search nations...</span>
                 <span className="sr-only lg:hidden">Search</span>
               </span>
               <kbd className="hidden xl:inline-flex items-center font-mono text-[10px] text-slate-400 px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shrink-0">
                 ⌘K
               </kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowGuessGame(true)}
+              aria-label="Open Guess the Country challenge mode"
+              className="inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-2 text-xs font-semibold text-blue-800 dark:text-blue-200 bg-blue-50/90 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 hover:border-blue-500 dark:hover:border-blue-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Compass className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />
+              <span className="hidden xl:inline">Guess the Country</span>
+              <span className="hidden sm:inline xl:hidden">Guess</span>
             </button>
 
             <MyLocationMenu
@@ -1354,7 +1369,8 @@ export default function App() {
         !selectedCountry &&
         !showDisclaimer &&
         !showEmbedModal &&
-        !showGlobalSearch && (
+        !showGlobalSearch &&
+        !showGuessGame && (
         <div className="lg:hidden fixed bottom-4 left-4 z-40">
           <button
             type="button"
@@ -1394,6 +1410,19 @@ export default function App() {
         onFocusAirHub={handleFocusAirHubFromSearch}
         onApplyDiscoveryPreset={handleApplyDiscoveryPreset}
         onClearDiscoveryPreset={() => setActiveDiscoveryPreset(null)}
+      />
+
+      {/* Optional Guess the Country Interactive Challenge Modal */}
+      <GuessCountryModal
+        isOpen={showGuessGame}
+        onClose={() => setShowGuessGame(false)}
+        countries={computedCountries}
+        boundaryLocaleIso3={actualVisitorRegionIso3}
+        isDark={isDark}
+        onOpenCountryProfile={(country) => {
+          setShowGuessGame(false);
+          handleSelectCountry(country);
+        }}
       />
     </div>
   );

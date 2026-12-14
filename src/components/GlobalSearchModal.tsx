@@ -11,6 +11,7 @@ import {
   Plane,
   Search,
   Shield,
+  ShieldAlert,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -44,6 +45,7 @@ const PRESET_ICONS: Record<DiscoveryPresetId, React.ComponentType<{ className?: 
   fastestGrowing: TrendingUp,
   topInnovation: Cpu,
   strongestPassports: Globe2,
+  highTerrorismRisk: ShieldAlert,
 };
 
 const QUICK_JUMP_ISOS = ['USA', 'CHN', 'IND', 'DEU', 'JPN', 'GBR', 'CHE', 'SGP'];

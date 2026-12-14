@@ -14,10 +14,13 @@ import { ALLIANCE_MAP, ALLIANCES } from '../data/alliances';
 import { CONFLICT_COLORS, CONFLICT_STATUSES } from '../data/countryProfiles';
 import { getLgbtqBadgeClasses } from '../data/demographicsData';
 import {
+  getGovStabilityTier,
   GLOBAL_INDEX_CATEGORIES,
   GLOBAL_INDEX_KEYS,
   GLOBAL_INDEX_META,
+  GovStabilityTierId,
 } from '../data/globalIndicesData';
+import { getTerrorismBarColorClass } from '../data/securityWatchlistData';
 import {
   formatGdp,
   formatPerCapita,
@@ -79,6 +82,7 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
 }) => {
   const [tableMode, setTableMode] = useState<TableMode>('power');
   const [activeIndexCategory, setActiveIndexCategory] = useState<GlobalIndexCategory>('humanSocial');
+  const [selectedStabilityTier, setSelectedStabilityTier] = useState<GovStabilityTierId | 'All'>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortField, setSortField] = useState<SortField>('overallStrength');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
@@ -109,9 +113,16 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
       }
     } else {
       if (
-        !['overallStrength', 'gdpBillions', 'perCapitaUsd', 'militaryScore', 'softPowerScore', 'name'].includes(
-          sortField
-        )
+        ![
+          'overallStrength',
+          'gdpBillions',
+          'perCapitaUsd',
+          'militaryScore',
+          'softPowerScore',
+          'govStability',
+          'terrorismImpact',
+          'name',
+        ].includes(sortField)
       ) {
         setSortField('overallStrength');
         setSortDir('desc');
@@ -155,6 +166,12 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
       if (allianceMembers && !allianceMembers.has(c.iso3)) return false;
       if (selectedConflict !== 'All' && c.leadership.conflictStatus !== selectedConflict) return false;
       if (selectedInfluence !== 'All' && c.influenceType !== selectedInfluence) return false;
+      if (
+        selectedStabilityTier !== 'All' &&
+        getGovStabilityTier(c.globalIndices.govStability.score).id !== selectedStabilityTier
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         c.name.toLowerCase().includes(q) ||
@@ -209,6 +226,7 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
     selectedAlliance,
     selectedConflict,
     selectedInfluence,
+    selectedStabilityTier,
     sortField,
     sortDir,
   ]);
@@ -220,10 +238,12 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
     selectedRegion !== 'All' ||
     selectedAlliance !== 'All' ||
     selectedConflict !== 'All' ||
-    selectedInfluence !== 'All';
+    selectedInfluence !== 'All' ||
+    selectedStabilityTier !== 'All';
 
   const resetFilters = () => {
     setSearchQuery('');
+    setSelectedStabilityTier('All');
     onRegionChange('All');
     onAllianceChange('All');
     onConflictChange('All');
@@ -299,7 +319,7 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
                 }`}
               >
                 <Layers className="w-3.5 h-3.5 shrink-0" />
-                <span>Global Indices (14)</span>
+                <span>Global Indices ({GLOBAL_INDEX_KEYS.length})</span>
               </button>
             </div>
           </div>
@@ -371,6 +391,22 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
                   {t}
                 </option>
               ))}
+            </select>
+
+            {/* Government Stability Filter Dropdown */}
+            <select
+              value={selectedStabilityTier}
+              onChange={(e) =>
+                setSelectedStabilityTier(e.target.value as GovStabilityTierId | 'All')
+              }
+              aria-label="Filter by government stability"
+              className="px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600 cursor-pointer"
+            >
+              <option value="All">All Gov Stability</option>
+              <option value="veryStable">Very Stable (82+)</option>
+              <option value="stable">Stable (68–81)</option>
+              <option value="moderate">Moderate (50–67)</option>
+              <option value="fragile">Fragile (&lt;50)</option>
             </select>
 
             {hasFilters && (
@@ -555,6 +591,26 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
                     <th className="py-3 px-3 text-right">
                       <button
                         type="button"
+                        onClick={() => handleSort('govStability')}
+                        title="Government Stability & Political Resilience Index (0–100)"
+                        className="inline-flex items-center justify-end gap-1.5 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap ml-auto"
+                      >
+                        Gov Stability {renderSortIcon('govStability')}
+                      </button>
+                    </th>
+                    <th className="py-3 px-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleSort('terrorismImpact')}
+                        title="Global Terrorism Index Impact Score (0–100, higher = greater impact)"
+                        className="inline-flex items-center justify-end gap-1.5 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap ml-auto"
+                      >
+                        Terrorism {renderSortIcon('terrorismImpact')}
+                      </button>
+                    </th>
+                    <th className="py-3 px-3 text-right">
+                      <button
+                        type="button"
                         onClick={() => handleSort('overallStrength')}
                         className="inline-flex items-center justify-end gap-1.5 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap ml-auto"
                       >
@@ -732,6 +788,43 @@ export const RankingsTable: React.FC<RankingsTableProps> = ({
                               <div
                                 className="h-full bg-violet-600 dark:bg-violet-400"
                                 style={{ width: `${Math.min(100, c.softPowerScore)}%` }}
+                              />
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
+                          {(() => {
+                            const stabScore = c.globalIndices.govStability.score;
+                            const stabMeta = getGovStabilityTier(stabScore);
+                            return (
+                              <div className="inline-flex flex-col items-end gap-1">
+                                <span className="font-mono text-xs tabular-nums text-slate-800 dark:text-slate-200">
+                                  {stabScore.toFixed(1)}
+                                </span>
+                                <div className="w-14 h-1 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+                                  <div
+                                    className={`h-full ${stabMeta.barClasses}`}
+                                    style={{ width: `${Math.min(100, stabScore)}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })()}
+                        </td>
+                        <td
+                          className="py-3 px-3 text-right whitespace-nowrap"
+                          title={`GTI ${c.securityRisk.gtiRawScore.toFixed(2)}/10 · ${c.securityRisk.watchlistStatus}`}
+                        >
+                          <div className="inline-flex flex-col items-end gap-1">
+                            <span className="font-mono text-xs tabular-nums text-slate-800 dark:text-slate-200">
+                              {c.securityRisk.terrorismImpactScore.toFixed(1)}
+                            </span>
+                            <div className="w-14 h-1 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+                              <div
+                                className={`h-full ${getTerrorismBarColorClass(c.securityRisk.terrorismImpactScore)}`}
+                                style={{
+                                  width: `${Math.min(100, c.securityRisk.terrorismImpactScore)}%`,
+                                }}
                               />
                             </div>
                           </div>

@@ -167,9 +167,10 @@ export function classifyPowerTier(country: ComputedCountry): PowerTierId {
 
 /**
  * Strategic Scale Power Score (0–100) for Power Tiers hierarchy ranking.
- * Weights national strategic scale — Nominal GDP (30%), Military Strength (25%),
- * Global Impact (20%), Demographic / Population Scale (15%), and Soft Power (10%) —
- * rather than per-capita income, so large Major Powers are ranked accurately by geopolitical weight.
+ * Weights national strategic scale — Nominal GDP (28%), Military Strength (24%),
+ * Global Impact (18%), Demographic / Population Scale (15%), Soft Power (8%),
+ * and Government Stability & Political Resilience (7%) — so large Major Powers
+ * are ranked accurately by geopolitical weight and institutional resilience.
  */
 export function computeStrategicPowerScore(
   country: ComputedCountry,
@@ -183,13 +184,15 @@ export function computeStrategicPowerScore(
     0,
     Math.min(100, (Math.log10(Math.max(country.populationM, 0.01) + 1) / Math.log10(1501)) * 100)
   );
+  const govStability = country.globalIndices.govStability.score;
 
   const score =
-    gdpNorm * 0.3 +
-    country.militaryScore * 0.25 +
-    globalImpactScore * 0.2 +
+    gdpNorm * 0.28 +
+    country.militaryScore * 0.24 +
+    globalImpactScore * 0.18 +
     popNorm * 0.15 +
-    country.softPowerScore * 0.1;
+    country.softPowerScore * 0.08 +
+    govStability * 0.07;
 
   return Number(Math.max(0, Math.min(100, score)).toFixed(1));
 }

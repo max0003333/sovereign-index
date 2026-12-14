@@ -104,8 +104,13 @@ import { applyLocaleMapBoundaries } from '../utils/regionalMapBoundaries';
 import {
   getGlobalIndexColor,
   GLOBAL_INDEX_CATEGORIES,
+  GLOBAL_INDEX_KEYS,
   GLOBAL_INDEX_META,
 } from '../data/globalIndicesData';
+import {
+  WATCHLIST_QUICK_FILTERS,
+  WatchlistFilterKey,
+} from '../data/securityWatchlistData';
 import {
   DISCOVERY_PRESET_MAP,
   DiscoveryPresetId,
@@ -178,17 +183,20 @@ interface WorldMapProps {
   isDark: boolean;
 }
 
-const METRIC_TABS: { id: MapMetric; label: string }[] = [
-  { id: 'overallStrength', label: 'Overall Strength' },
+const PRIMARY_METRIC_TABS: { id: MapMetric; label: string }[] = [
+  { id: 'overallStrength', label: 'Overall Power' },
   { id: 'gdpBillions', label: 'GDP' },
   { id: 'militaryScore', label: 'Military' },
   { id: 'perCapitaUsd', label: 'Per Capita' },
   { id: 'softPowerScore', label: 'Soft Power' },
-  { id: 'spaceTech', label: 'Space & Tech' },
-  { id: 'demographics', label: 'Demographics' },
-  { id: 'resources', label: 'Resources' },
-  { id: 'influenceType', label: 'Influence Type' },
-  { id: 'conflictStatus', label: 'Conflict Status' },
+];
+
+const SPECIALIZED_METRIC_TABS: { id: MapMetric; label: string; shortLabel: string; swatch: string }[] = [
+  { id: 'spaceTech', label: 'Space, AI & Cyber', shortLabel: 'Space & AI', swatch: '#4F46E5' },
+  { id: 'demographics', label: 'Demographics & Society', shortLabel: 'Demographics', swatch: '#0284C7' },
+  { id: 'resources', label: 'Natural Resources & Energy', shortLabel: 'Resources', swatch: '#D97706' },
+  { id: 'influenceType', label: 'Geopolitical Influence Type', shortLabel: 'Influence Type', swatch: '#7C3AED' },
+  { id: 'conflictStatus', label: 'Conflict & Security Status', shortLabel: 'Conflict Status', swatch: '#DC2626' },
 ];
 
 const METRIC_GUIDES: Record<MapMetric, string> = {
@@ -213,7 +221,7 @@ const METRIC_GUIDES: Record<MapMetric, string> = {
   conflictStatus:
     'Shows each country’s current security environment. Click any status pill to filter.',
   globalIndex:
-    'Explore 14 major global development, governance, innovation, and climate indices across all 197 nations.',
+    'Explore 16 major global development, governance, stability, security, innovation, and climate indices across all 197 nations.',
 };
 
 const SPACE_TECH_KEYS: SpaceTechSubMetric[] = [
@@ -451,9 +459,37 @@ export const WorldMap: React.FC<WorldMapProps> = ({
   const [activeDemoMetric, setActiveDemoMetric] = useState<DemographicSubMetric>('singleAdultPct');
   const [activeSpaceTechMetric, setActiveSpaceTechMetric] = useState<SpaceTechSubMetric>('aiTechScore');
   const [activeGlobalIndex, setActiveGlobalIndex] = useState<GlobalIndexKey>('hdi');
+  const [activeWatchlistFilter, setActiveWatchlistFilter] = useState<WatchlistFilterKey | 'All'>('All');
   const [showMoreIndicesMenu, setShowMoreIndicesMenu] = useState(false);
+  const [showQuickFilterPills, setShowQuickFilterPills] = useState(false);
   const moreIndicesRef = useRef<HTMLDivElement | null>(null);
   const [onlyCulturalHubs, setOnlyCulturalHubs] = useState(false);
+
+  const { watchlistCounts, watchlistMemberSet } = useMemo(() => {
+    const counts: Record<WatchlistFilterKey, number> = {
+      highTerrorism: 0,
+      fatfMonitored: 0,
+      sanctionedWatchlist: 0,
+    };
+    const activeFilterDef =
+      activeWatchlistFilter === 'All'
+        ? null
+        : WATCHLIST_QUICK_FILTERS.find((f) => f.id === activeWatchlistFilter) ?? null;
+    const members = activeFilterDef ? new Set<string>() : null;
+
+    countries.forEach((c) => {
+      WATCHLIST_QUICK_FILTERS.forEach((f) => {
+        if (f.matches(c.securityRisk)) {
+          counts[f.id] += 1;
+        }
+      });
+      if (activeFilterDef && members && activeFilterDef.matches(c.securityRisk)) {
+        members.add(c.iso3);
+      }
+    });
+
+    return { watchlistCounts: counts, watchlistMemberSet: members };
+  }, [countries, activeWatchlistFilter]);
   const [hoveredCountry, setHoveredCountry] = useState<ComputedCountry | null>(null);
   const [showTradeRoutes, setShowTradeRoutes] = useState(false);
   const [selectedChokepoint, setSelectedChokepoint] = useState<TradeChokepoint | null>(null);
@@ -466,7 +502,11 @@ export const WorldMap: React.FC<WorldMapProps> = ({
   const [activeImpactPillar, setActiveImpactPillar] = useState<ImpactPillar | 'all'>('all');
   const [selectedImpactLink, setSelectedImpactLink] = useState<ImpactPartnerLink | null>(null);
   const [visitorCardMode, setVisitorCardMode] = useState<'expanded' | 'hidden'>('hidden');
+  const [showHomeHighlight, setShowHomeHighlight] = useState<boolean>(true);
+  const [pinHomeHighlight, setPinHomeHighlight] = useState<boolean>(false);
+  const userDismissedHighlightRef = useRef<boolean>(false);
   const [zoom, setZoom] = useState(1.12);
+  const zoomRef = useRef<number>(zoom);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [rotation, setRotation] = useState<[number, number]>(() => {
     const initialCoord =
@@ -492,6 +532,21 @@ export const WorldMap: React.FC<WorldMapProps> = ({
   useEffect(() => {
     rotationRef.current = rotation;
   }, [rotation]);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+
+  useEffect(() => {
+    if (!isDragging) return;
+    const handleGlobalPointerEnd = () => setIsDragging(false);
+    window.addEventListener('pointerup', handleGlobalPointerEnd);
+    window.addEventListener('pointercancel', handleGlobalPointerEnd);
+    return () => {
+      window.removeEventListener('pointerup', handleGlobalPointerEnd);
+      window.removeEventListener('pointercancel', handleGlobalPointerEnd);
+    };
+  }, [isDragging]);
 
   useEffect(() => {
     return () => {
@@ -550,22 +605,14 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     return map;
   }, [countries]);
 
-  const { topResourceProducers, resourceRankMap } = useMemo(() => {
-    const sorted = [...countries].sort(
-      (a, b) =>
-        getResourceNumericValue(b.resources, activeResource) -
-        getResourceNumericValue(a.resources, activeResource)
-    );
-    const rankMap = new Map<string, number>();
-    sorted.forEach((c, i) => {
-      if (getResourceNumericValue(c.resources, activeResource) > 0) {
-        rankMap.set(c.iso3, i + 1);
-      }
-    });
-    return {
-      topResourceProducers: sorted.slice(0, 5),
-      resourceRankMap: rankMap,
-    };
+  const topResourceProducers = useMemo(() => {
+    return [...countries]
+      .sort(
+        (a, b) =>
+          getResourceNumericValue(b.resources, activeResource) -
+          getResourceNumericValue(a.resources, activeResource)
+      )
+      .slice(0, 5);
   }, [countries, activeResource]);
 
   const culturalHubs = useMemo(
@@ -576,33 +623,25 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     [countries]
   );
 
-  const { topDemoNations, demoRankMap } = useMemo(() => {
-    const sorted = [...countries].sort(
-      (a, b) =>
-        getDemographicNumericValue(b.demographics, activeDemoMetric) -
-        getDemographicNumericValue(a.demographics, activeDemoMetric)
-    );
-    const rankMap = new Map<string, number>();
-    sorted.forEach((c, i) => rankMap.set(c.iso3, i + 1));
-    return {
-      topDemoNations: sorted.slice(0, 5),
-      demoRankMap: rankMap,
-    };
+  const topDemoNations = useMemo(() => {
+    return [...countries]
+      .sort(
+        (a, b) =>
+          getDemographicNumericValue(b.demographics, activeDemoMetric) -
+          getDemographicNumericValue(a.demographics, activeDemoMetric)
+      )
+      .slice(0, 5);
   }, [countries, activeDemoMetric]);
 
-  const { topSpaceTechNations, spaceTechRankMap } = useMemo(() => {
-    const sorted = [...countries].sort(
-      (a, b) =>
-        getSpaceTechNumericValue(b.spaceTech, activeSpaceTechMetric) -
-          getSpaceTechNumericValue(a.spaceTech, activeSpaceTechMetric) ||
-        b.spaceTech.aiTechScore - a.spaceTech.aiTechScore
-    );
-    const rankMap = new Map<string, number>();
-    sorted.forEach((c, i) => rankMap.set(c.iso3, i + 1));
-    return {
-      topSpaceTechNations: sorted.slice(0, 5),
-      spaceTechRankMap: rankMap,
-    };
+  const topSpaceTechNations = useMemo(() => {
+    return [...countries]
+      .sort(
+        (a, b) =>
+          getSpaceTechNumericValue(b.spaceTech, activeSpaceTechMetric) -
+            getSpaceTechNumericValue(a.spaceTech, activeSpaceTechMetric) ||
+          b.spaceTech.aiTechScore - a.spaceTech.aiTechScore
+      )
+      .slice(0, 5);
   }, [countries, activeSpaceTechMetric]);
 
   const topGlobalIndexNations = useMemo(() => {
@@ -673,6 +712,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
 
   // Projected Maritime Shipping Routes (works for both 2D Flat and 3D Great-Circle Arcs)
   const projectedRoutes = useMemo(() => {
+    if (!showTradeRoutes) return [];
     if (viewMode === 'globe') {
       return MARITIME_ROUTES.map((route) => {
         const d =
@@ -699,10 +739,11 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     }).filter(
       (item): item is { route: (typeof MARITIME_ROUTES)[number]; d: string } => Boolean(item)
     );
-  }, [viewMode, globePathGenerator, flatProjection]);
+  }, [showTradeRoutes, viewMode, globePathGenerator, flatProjection]);
 
   // Projected Chokepoints (only visible hemisphere in 3D Globe mode)
   const projectedChokepoints = useMemo(() => {
+    if (!showTradeRoutes) return [];
     const centerGeo: [number, number] = [-rotation[0], -rotation[1]];
     return TRADE_CHOKEPOINTS.map((cp) => {
       if (viewMode === 'globe') {
@@ -715,7 +756,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
       const pt = flatProjection(cp.coordinates);
       return pt ? { cp, x: pt[0], y: pt[1] } : null;
     }).filter((item): item is { cp: TradeChokepoint; x: number; y: number } => Boolean(item));
-  }, [viewMode, globeProjection, flatProjection, rotation]);
+  }, [showTradeRoutes, viewMode, globeProjection, flatProjection, rotation]);
 
   // Projected Curved Flight Corridor Arcs (spherical great-circles on 3D Globe, graceful curved arcs on 2D Flat Map)
   const projectedFlightCorridors = useMemo(() => {
@@ -858,9 +899,9 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     return [-fallbackRot[0], -fallbackRot[1]];
   }, [visitorCountry, visitorGeoFeature]);
 
-  // Always-on projected beacon pin for the visitor's home country when visible on globe or 2D map
+  // Projected beacon pin for the visitor's home country (rendered only when home highlight is active)
   const projectedVisitorPin = useMemo(() => {
-    if (!visitorCoords) return null;
+    if (!showHomeHighlight || !visitorCoords) return null;
     if (viewMode === 'globe') {
       const centerGeo: [number, number] = [-rotation[0], -rotation[1]];
       if (geoDistance(visitorCoords, centerGeo) > Math.PI / 2 - 0.04) return null;
@@ -869,58 +910,55 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     }
     const pt = flatProjection(visitorCoords);
     return pt ? { x: pt[0], y: pt[1] } : null;
-  }, [visitorCoords, viewMode, globeProjection, flatProjection, rotation]);
+  }, [showHomeHighlight, visitorCoords, viewMode, globeProjection, flatProjection, rotation]);
 
-  const animateGlobeToCoords = useCallback(
-    (coords: [number, number], targetZoom?: number) => {
-      const targetLon = -coords[0];
-      const targetLat = Math.max(-68, Math.min(68, -coords[1]));
-      const [startLon, startLat] = rotationRef.current;
-      const deltaLon = ((targetLon - startLon + 540) % 360) - 180;
-      const deltaLat = targetLat - startLat;
-      const reducedMotion =
-        typeof window !== 'undefined' &&
-        window.matchMedia &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const animateGlobeToCoords = useCallback((coords: [number, number], targetZoom?: number) => {
+    const targetLon = -coords[0];
+    const targetLat = Math.max(-68, Math.min(68, -coords[1]));
+    const [startLon, startLat] = rotationRef.current;
+    const deltaLon = ((targetLon - startLon + 540) % 360) - 180;
+    const deltaLat = targetLat - startLat;
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-      if (focusAnimRef.current !== null) {
-        cancelAnimationFrame(focusAnimRef.current);
+    if (focusAnimRef.current !== null) {
+      cancelAnimationFrame(focusAnimRef.current);
+      focusAnimRef.current = null;
+    }
+
+    if (reducedMotion || (Math.abs(deltaLon) < 0.25 && Math.abs(deltaLat) < 0.25)) {
+      setRotation([targetLon, targetLat]);
+      if (typeof targetZoom === 'number') {
+        setZoom(targetZoom);
+      }
+      return;
+    }
+
+    const startTime = performance.now();
+    const duration = 680;
+    const startZoom = zoomRef.current;
+    const resolvedTargetZoom = typeof targetZoom === 'number' ? targetZoom : startZoom;
+
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const nextLon = ((startLon + deltaLon * eased + 540) % 360) - 180;
+      const nextLat = startLat + deltaLat * eased;
+      setRotation([nextLon, nextLat]);
+      if (typeof targetZoom === 'number') {
+        setZoom(Number((startZoom + (resolvedTargetZoom - startZoom) * eased).toFixed(3)));
+      }
+      if (t < 1) {
+        focusAnimRef.current = requestAnimationFrame(step);
+      } else {
         focusAnimRef.current = null;
       }
+    };
 
-      if (reducedMotion || (Math.abs(deltaLon) < 0.25 && Math.abs(deltaLat) < 0.25)) {
-        setRotation([targetLon, targetLat]);
-        if (typeof targetZoom === 'number') {
-          setZoom(targetZoom);
-        }
-        return;
-      }
-
-      const startTime = performance.now();
-      const duration = 680;
-      const startZoom = zoom;
-      const resolvedTargetZoom = typeof targetZoom === 'number' ? targetZoom : startZoom;
-
-      const step = (now: number) => {
-        const t = Math.min(1, (now - startTime) / duration);
-        const eased = 1 - Math.pow(1 - t, 3);
-        const nextLon = ((startLon + deltaLon * eased + 540) % 360) - 180;
-        const nextLat = startLat + deltaLat * eased;
-        setRotation([nextLon, nextLat]);
-        if (typeof targetZoom === 'number') {
-          setZoom(Number((startZoom + (resolvedTargetZoom - startZoom) * eased).toFixed(3)));
-        }
-        if (t < 1) {
-          focusAnimRef.current = requestAnimationFrame(step);
-        } else {
-          focusAnimRef.current = null;
-        }
-      };
-
-      focusAnimRef.current = requestAnimationFrame(step);
-    },
-    [zoom]
-  );
+    focusAnimRef.current = requestAnimationFrame(step);
+  }, []);
 
   // Automatically center the 3D Globe on the visitor's detected country on initial load & location updates
   useEffect(() => {
@@ -930,6 +968,11 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     const isFirstCenter = lastAutoCenteredIsoRef.current === null;
     lastAutoCenteredIsoRef.current = visitorCountry.iso3;
 
+    // Briefly highlight on initial load (or before first manual dismissal)
+    if (!userDismissedHighlightRef.current || pinHomeHighlight) {
+      setShowHomeHighlight(true);
+    }
+
     if (viewMode === 'globe') {
       if (isFirstCenter) {
         // Snap cleanly to exact centroid (handles nations without override coordinates on mount)
@@ -938,10 +981,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
         setRotation([targetLon, targetLat]);
       } else {
         setIsAutoRotating(false);
-        animateGlobeToCoords(visitorCoords, Math.max(zoom, 1.15));
+        animateGlobeToCoords(visitorCoords, Math.max(zoomRef.current, 1.15));
       }
     }
-  }, [visitorCountry, visitorCoords, viewMode, animateGlobeToCoords, zoom]);
+  }, [visitorCountry, visitorCoords, viewMode, animateGlobeToCoords, pinHomeHighlight]);
 
   const handleFocusMyCountry = useCallback(() => {
     if (!visitorCountry || !visitorCoords) return;
@@ -949,11 +992,14 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     setSelectedChokepoint(null);
     setSelectedAirHub(null);
     setSelectedLandCorridor(null);
+    setSelectedImpactLink(null);
+    setFocusedSearchIso3(null);
     setVisitorCardMode('expanded');
+    setShowHomeHighlight(true);
     setIsAutoRotating(false);
 
     if (viewMode === 'globe') {
-      animateGlobeToCoords(visitorCoords, Math.max(zoom, 1.4));
+      animateGlobeToCoords(visitorCoords, Math.max(zoomRef.current, 1.4));
     } else {
       const pt = flatProjection(visitorCoords);
       if (pt) {
@@ -965,7 +1011,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
         });
       }
     }
-  }, [visitorCountry, visitorCoords, viewMode, flatProjection, zoom, animateGlobeToCoords]);
+  }, [visitorCountry, visitorCoords, viewMode, flatProjection, animateGlobeToCoords]);
 
   // Sync external Global Index selection when triggered by Discovery Presets
   useEffect(() => {
@@ -985,9 +1031,14 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     if (focusCommand.type === 'country') {
       const target = countryByIso3.get(focusCommand.iso3);
       if (!target) return;
+      if (target.iso3 !== visitorIso3 && !pinHomeHighlight) {
+        setShowHomeHighlight(false);
+        userDismissedHighlightRef.current = true;
+      }
       setSelectedChokepoint(null);
       setSelectedAirHub(null);
       setSelectedLandCorridor(null);
+      setSelectedImpactLink(null);
       setFocusedSearchIso3(target.iso3);
 
       let coords: [number, number] | null =
@@ -1028,6 +1079,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
       setShowTradeRoutes(true);
       setSelectedAirHub(null);
       setSelectedLandCorridor(null);
+      setSelectedImpactLink(null);
       setSelectedChokepoint(cp);
       if (viewMode === 'globe') {
         animateGlobeToCoords(cp.coordinates, Math.max(zoom, 1.4));
@@ -1047,6 +1099,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
       setShowAirRoutes(true);
       setSelectedChokepoint(null);
       setSelectedLandCorridor(null);
+      setSelectedImpactLink(null);
       setSelectedAirHub(hub);
       if (viewMode === 'globe') {
         animateGlobeToCoords(hub.coordinates, Math.max(zoom, 1.4));
@@ -1061,7 +1114,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
         }
       }
     }
-  }, [focusCommand, countryByIso3, geoFeatures, viewMode, animateGlobeToCoords, flatProjection, zoom]);
+  }, [focusCommand, countryByIso3, geoFeatures, viewMode, animateGlobeToCoords, flatProjection, zoom, visitorIso3, pinHomeHighlight]);
 
   // Precomputed [lon, lat] anchor coordinates for all 197 nations (used by Impact Arcs & globe centering)
   const coordsByIso3 = useMemo(() => {
@@ -1263,6 +1316,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
       setSelectedLandCorridor(null);
       setVisitorCardMode('hidden');
       setIsAutoRotating(false);
+      if (target.iso3 !== visitorIso3 && !pinHomeHighlight) {
+        setShowHomeHighlight(false);
+        userDismissedHighlightRef.current = true;
+      }
 
       const coords = coordsByIso3.get(target.iso3);
       if (!coords) return;
@@ -1273,7 +1330,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
         setPan({ x: 0, y: 0 });
       }
     },
-    [countryByIso3, coordsByIso3, viewMode, animateGlobeToCoords]
+    [countryByIso3, coordsByIso3, viewMode, animateGlobeToCoords, visitorIso3, pinHomeHighlight]
   );
 
   // Trigger Impact Arcs when requested from Country Dossier ("Inspect Global Impact")
@@ -1296,6 +1353,14 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     }
   }, [focusVisitorSignal, handleFocusMyCountry]);
 
+  // Auto-clear initial home-country highlight if user selects any other nation (unless pinned Yes)
+  useEffect(() => {
+    if (selectedIso3 && selectedIso3 !== visitorIso3 && !pinHomeHighlight) {
+      setShowHomeHighlight(false);
+      userDismissedHighlightRef.current = true;
+    }
+  }, [selectedIso3, visitorIso3, pinHomeHighlight]);
+
   // Close spotlight card if user opens a chokepoint, air hub, land corridor, or impact link card
   useEffect(() => {
     if (selectedChokepoint || selectedAirHub || selectedLandCorridor || selectedImpactLink) {
@@ -1304,6 +1369,15 @@ export const WorldMap: React.FC<WorldMapProps> = ({
   }, [selectedChokepoint, selectedAirHub, selectedLandCorridor, selectedImpactLink]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Always reset drag distance on pointer down so clicks in 2D Flat Map (zoom <= 1) are never blocked after 3D dragging
+    dragMovedRef.current = 0;
+
+    // Ignore pointer interactions originating from floating UI cards, controls dock, or interactive buttons
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('button, a, select, input, [data-map-overlay="true"]')) {
+      return;
+    }
+
     if (focusAnimRef.current !== null) {
       cancelAnimationFrame(focusAnimRef.current);
       focusAnimRef.current = null;
@@ -1311,7 +1385,6 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     if (viewMode === 'flat' && zoom <= 1) return;
     setIsDragging(true);
     dragStartRef.current = { x: e.clientX, y: e.clientY };
-    dragMovedRef.current = 0;
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1321,6 +1394,12 @@ export const WorldMap: React.FC<WorldMapProps> = ({
     const dy = e.clientY - dragStartRef.current.y;
     dragMovedRef.current += Math.hypot(dx, dy);
     dragStartRef.current = { x: e.clientX, y: e.clientY };
+
+    // Auto-clear initial home-country glow as soon as the user drags/spins the globe or pans the map
+    if (dragMovedRef.current >= 4 && !pinHomeHighlight && showHomeHighlight) {
+      setShowHomeHighlight(false);
+      userDismissedHighlightRef.current = true;
+    }
 
     if (viewMode === 'globe') {
       const sensitivity = 0.34 / Math.sqrt(zoom);
@@ -1352,9 +1431,19 @@ export const WorldMap: React.FC<WorldMapProps> = ({
   };
 
   const handleReset = () => {
+    if (focusAnimRef.current !== null) {
+      cancelAnimationFrame(focusAnimRef.current);
+      focusAnimRef.current = null;
+    }
+    setIsAutoRotating(false);
     setZoom(viewMode === 'globe' ? 1.12 : 1);
     setPan({ x: 0, y: 0 });
     setVisitorCardMode('hidden');
+    setFocusedSearchIso3(null);
+    setSelectedChokepoint(null);
+    setSelectedAirHub(null);
+    setSelectedLandCorridor(null);
+    setSelectedImpactLink(null);
     if (selectedRegion === 'All' && visitorCoords) {
       setRotation([-visitorCoords[0], Math.max(-68, Math.min(68, -visitorCoords[1]))]);
     } else {
@@ -1423,83 +1512,145 @@ export const WorldMap: React.FC<WorldMapProps> = ({
 
   const activePathGenerator = viewMode === 'globe' ? globePathGenerator : flatPathGenerator;
 
+  const activeSpecializedTab = SPECIALIZED_METRIC_TABS.find((t) => t.id === activeMetric);
+  const isMoreMenuMetricActive = activeMetric === 'globalIndex' || Boolean(activeSpecializedTab);
+  const moreMenuButtonLabel =
+    activeMetric === 'globalIndex'
+      ? GLOBAL_INDEX_META[activeGlobalIndex].shortLabel
+      : activeSpecializedTab
+        ? activeSpecializedTab.shortLabel
+        : 'More Indices';
+  const hasActiveFilterChips = Boolean(
+    activePresetDef || onlyCulturalHubs || (customBlocMemberSet && customBloc)
+  );
+
   return (
     <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-      {/* Primary Toolbar */}
-      <div className="flex flex-col gap-3.5 px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+      {/* Compact Primary Toolbar */}
+      <div className="flex flex-col gap-2.5 px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-slate-800">
+        {/* Row 1: Title + View Mode & Layer Overlays */}
+        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 leading-tight">
               {viewMode === 'globe'
                 ? 'Interactive 3D Earth & Global Power Globe'
                 : 'Global Power, Alliances & Conflict World Map'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {viewMode === 'globe'
-                ? 'Drag to spin the Earth and click or tap any nation to open its full dossier.'
-                : 'Click or tap any nation to explore its complete geopolitical and economic profile.'}
+                ? 'Drag to spin the Earth and click any nation to open its full dossier.'
+                : 'Click any nation to explore its complete geopolitical and economic profile.'}
             </p>
           </div>
 
-          {/* Right Controls: 3D/2D Mode Switcher + Trade Routes + Alliance Selector */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            {/* 3D Interactive Globe / 2D Flat Map Toggle */}
+          {/* Right Controls: 3D/2D Switcher + Overlays + Alliance Selector */}
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            {/* 3D Globe / 2D Flat Map Toggle */}
             <div
               role="group"
               aria-label="Map view mode"
-              className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg"
+              className="flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800/80 rounded-lg"
             >
               <button
                 type="button"
                 aria-pressed={viewMode === 'globe'}
                 onClick={() => {
+                  dragMovedRef.current = 0;
+                  setIsDragging(false);
                   setViewMode('globe');
                   setZoom(1);
                   setPan({ x: 0, y: 0 });
                 }}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   viewMode === 'globe'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 <Globe className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                3D Interactive Globe
+                <span>3D Globe</span>
               </button>
               <button
                 type="button"
                 aria-pressed={viewMode === 'flat'}
                 onClick={() => {
+                  dragMovedRef.current = 0;
+                  setIsDragging(false);
                   setViewMode('flat');
                   setZoom(1);
                   setPan({ x: 0, y: 0 });
                 }}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   viewMode === 'flat'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 <MapIcon className="w-3.5 h-3.5 shrink-0" />
-                2D Flat Map
+                <span>2D Map</span>
               </button>
             </div>
 
             {visitorCountry && (
-              <button
-                type="button"
-                aria-pressed={visitorCardMode === 'expanded'}
-                onClick={handleFocusMyCountry}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  visitorCardMode === 'expanded'
-                    ? 'bg-blue-700 dark:bg-blue-600 text-white border-blue-700 dark:border-blue-600'
-                    : 'bg-blue-50/80 dark:bg-blue-950/50 text-blue-800 dark:text-blue-200 border-blue-200 dark:border-blue-800 hover:border-blue-500'
-                }`}
-              >
-                <LocateFixed className="w-3.5 h-3.5 shrink-0" />
-                <span aria-hidden="true">{iso2ToFlag(visitorCountry.iso2)}</span>
-                <span>Focus My Country</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  aria-pressed={visitorCardMode === 'expanded'}
+                  onClick={handleFocusMyCountry}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    visitorCardMode === 'expanded'
+                      ? 'bg-blue-700 dark:bg-blue-600 text-white border-blue-700 dark:border-blue-600'
+                      : 'bg-blue-50/80 dark:bg-blue-950/50 text-blue-800 dark:text-blue-200 border-blue-200 dark:border-blue-800 hover:border-blue-500'
+                  }`}
+                >
+                  <LocateFixed className="w-3.5 h-3.5 shrink-0" />
+                  <span aria-hidden="true">{iso2ToFlag(visitorCountry.iso2)}</span>
+                  <span>Focus My Country</span>
+                </button>
+
+                <div
+                  role="group"
+                  aria-label="Highlight my country on map"
+                  className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 whitespace-nowrap shrink-0"
+                >
+                  <MapPin className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>Highlight My Country:</span>
+                  <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-200/80 dark:bg-slate-800 rounded-md">
+                    <button
+                      type="button"
+                      aria-pressed={showHomeHighlight}
+                      onClick={() => {
+                        setShowHomeHighlight(true);
+                        setPinHomeHighlight(true);
+                        userDismissedHighlightRef.current = false;
+                      }}
+                      className={`px-2 py-0.5 text-[11px] font-semibold rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        showHomeHighlight
+                          ? 'bg-amber-600 dark:bg-amber-500 text-white dark:text-slate-950 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      Yes
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={!showHomeHighlight}
+                      onClick={() => {
+                        setShowHomeHighlight(false);
+                        setPinHomeHighlight(false);
+                        userDismissedHighlightRef.current = true;
+                      }}
+                      className={`px-2 py-0.5 text-[11px] font-semibold rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        !showHomeHighlight
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      No
+                    </button>
+                  </div>
+                </div>
+              </>
             )}
 
             <button
@@ -1512,14 +1663,14 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                   return next;
                 });
               }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 showLandRoutes
                   ? 'bg-amber-700 dark:bg-amber-600 text-white border-amber-700 dark:border-amber-600'
                   : 'bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-slate-400'
               }`}
             >
               <TrainFront className="w-3.5 h-3.5 shrink-0" />
-              Rail &amp; Road Networks
+              <span>Rail &amp; Road</span>
             </button>
 
             <button
@@ -1532,14 +1683,14 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                   return next;
                 });
               }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 showAirRoutes
                   ? 'bg-sky-700 dark:bg-sky-600 text-white border-sky-700 dark:border-sky-600'
                   : 'bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-slate-400'
               }`}
             >
               <Plane className="w-3.5 h-3.5 shrink-0" />
-              Air Travel &amp; Hubs
+              <span>Air Travel</span>
             </button>
 
             <button
@@ -1552,14 +1703,14 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                   return next;
                 });
               }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 showTradeRoutes
                   ? 'bg-teal-700 dark:bg-teal-600 text-white border-teal-700 dark:border-teal-600'
                   : 'bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-slate-400'
               }`}
             >
               <Ship className="w-3.5 h-3.5 shrink-0" />
-              Trade Routes
+              <span>Trade Routes</span>
             </button>
 
             <button
@@ -1574,21 +1725,21 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                   activateImpactArcsForCountry(defaultIso, activeImpactPillar);
                 }
               }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 showImpactArcs
                   ? 'bg-indigo-700 dark:bg-indigo-600 text-white border-indigo-700 dark:border-indigo-600'
                   : 'bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-slate-400'
               }`}
             >
               <Orbit className="w-3.5 h-3.5 shrink-0" />
-              Impact Arcs
+              <span>Impact Arcs</span>
             </button>
 
             <select
               value={selectedAlliance}
               onChange={(e) => onAllianceChange(e.target.value as AllianceId | 'All')}
               aria-label="Highlight global alliance on map"
-              className="px-3 py-1.5 text-xs font-medium bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600/30 cursor-pointer"
+              className="px-2.5 py-1.5 text-xs font-medium bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600/30 cursor-pointer"
             >
               <option value="All">All Alliances</option>
               {ALLIANCES.map((a) => (
@@ -1600,254 +1751,415 @@ export const WorldMap: React.FC<WorldMapProps> = ({
           </div>
         </div>
 
-        {/* Data Layer Tabs + Clean 'More Indices ▾' Dropdown */}
-        <div className="flex flex-wrap lg:flex-nowrap items-center gap-2">
-          <div
-            role="tablist"
-            aria-label="Map data layer"
-            className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg overflow-x-auto max-w-full"
-          >
-            {METRIC_TABS.map((tab) => {
-              const active = activeMetric === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => {
-                    onMetricChange(tab.id);
-                    setShowMoreIndicesMenu(false);
-                  }}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    active
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+        {/* Row 2: Wrapping Core Metric Tabs (Zero Horizontal Scrollbar) + More Indices Dropdown + Compact Inline Conflict & Watchlist Filters */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="tablist"
+              aria-label="Map data layer"
+              className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg"
+            >
+              {PRIMARY_METRIC_TABS.map((tab) => {
+                const active = activeMetric === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      onMetricChange(tab.id);
+                      setShowMoreIndicesMenu(false);
+                    }}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Categorized More Indices & Specialized Layers Dropdown */}
+            <div ref={moreIndicesRef} className="relative shrink-0">
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={showMoreIndicesMenu}
+                onClick={() => setShowMoreIndicesMenu((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  isMoreMenuMetricActive
+                    ? 'bg-blue-700 dark:bg-blue-600 text-white border-blue-700 dark:border-blue-600 shadow-xs'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-400'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5 shrink-0" />
+                <span>{moreMenuButtonLabel}</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                    showMoreIndicesMenu ? 'rotate-180' : ''
                   }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
+                />
+              </button>
+
+              {showMoreIndicesMenu && (
+                <>
+                  {/* Mobile / tablet backdrop */}
+                  <div
+                    className="fixed inset-0 bg-slate-950/35 z-40 sm:hidden"
+                    onClick={() => setShowMoreIndicesMenu(false)}
+                    aria-hidden="true"
+                  />
+                  <div
+                    role="menu"
+                    aria-label="More Map Layers and Global Indices Selector"
+                    className="fixed inset-x-3 bottom-3 max-h-[82vh] sm:inset-auto sm:absolute sm:left-0 sm:top-full sm:mt-2 sm:w-[560px] lg:w-[620px] sm:max-h-[75vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 p-4"
+                  >
+                    <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-200 dark:border-slate-800">
+                      <div>
+                        <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          Atlas Layers &amp; Global Indices ({SPECIALIZED_METRIC_TABS.length} Layers · {GLOBAL_INDEX_KEYS.length} Indices)
+                        </h3>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          Select any specialized atlas layer or global benchmark to shade the 3D Globe and 2D Map.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowMoreIndicesMenu(false)}
+                        aria-label="Close More Indices menu"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg cursor-pointer shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>Close</span>
+                      </button>
+                    </div>
+
+                    {/* Specialized Atlas Layers Group */}
+                    <div className="mb-3.5 p-2.5 rounded-lg bg-slate-50/80 dark:bg-slate-950/50 border border-slate-200/80 dark:border-slate-800">
+                      <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-2">
+                        Specialized Atlas Layers
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
+                        {SPECIALIZED_METRIC_TABS.map((layer) => {
+                          const isSelectedLayer = activeMetric === layer.id;
+                          return (
+                            <button
+                              key={layer.id}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={isSelectedLayer}
+                              onClick={() => {
+                                onMetricChange(layer.id);
+                                setShowMoreIndicesMenu(false);
+                              }}
+                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-left text-xs transition-colors cursor-pointer ${
+                                isSelectedLayer
+                                  ? 'bg-blue-700 dark:bg-blue-600 text-white font-medium'
+                                  : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-xs shrink-0 border border-black/10 dark:border-white/20"
+                                  style={{ backgroundColor: layer.swatch }}
+                                />
+                                <span className="truncate">{layer.label}</span>
+                              </span>
+                              {isSelectedLayer && <Check className="w-3.5 h-3.5 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 16 Categorized Global Indices */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {GLOBAL_INDEX_CATEGORIES.map((category) => (
+                        <div
+                          key={category.id}
+                          className="p-2.5 rounded-lg bg-slate-50/80 dark:bg-slate-950/50 border border-slate-200/80 dark:border-slate-800"
+                        >
+                          <div className={`text-[11px] font-semibold uppercase tracking-wide mb-2 ${category.accentTextClass}`}>
+                            {category.label}
+                          </div>
+                          <div className="space-y-1">
+                            {category.indices.map((idxKey) => {
+                              const meta = GLOBAL_INDEX_META[idxKey];
+                              const isSelectedIdx =
+                                activeMetric === 'globalIndex' && activeGlobalIndex === idxKey;
+                              const swatchColor = isDark
+                                ? meta.colorRampDark[4]
+                                : meta.colorRampLight[4];
+                              return (
+                                <button
+                                  key={idxKey}
+                                  type="button"
+                                  role="menuitemradio"
+                                  aria-checked={isSelectedIdx}
+                                  onClick={() => {
+                                    setActiveGlobalIndex(idxKey);
+                                    onMetricChange('globalIndex');
+                                    setShowMoreIndicesMenu(false);
+                                  }}
+                                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-left text-xs transition-colors cursor-pointer ${
+                                    isSelectedIdx
+                                      ? 'bg-blue-700 dark:bg-blue-600 text-white font-medium'
+                                      : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800'
+                                  }`}
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <span
+                                      className="w-2.5 h-2.5 rounded-xs shrink-0 border border-black/10 dark:border-white/20"
+                                      style={{ backgroundColor: swatchColor }}
+                                    />
+                                    <span className="truncate">{meta.label}</span>
+                                  </span>
+                                  {isSelectedIdx && <Check className="w-3.5 h-3.5 shrink-0" />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
 
-          {/* Categorized More Indices Dropdown */}
-          <div ref={moreIndicesRef} className="relative shrink-0">
-            <button
-              type="button"
-              aria-haspopup="menu"
-              aria-expanded={showMoreIndicesMenu}
-              onClick={() => setShowMoreIndicesMenu((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeMetric === 'globalIndex'
-                  ? 'bg-blue-700 dark:bg-blue-600 text-white border-blue-700 dark:border-blue-600 shadow-xs'
-                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-400'
+          {/* Compact Inline Conflict Status & Security Watchlist Filter Controls */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              value={selectedConflict}
+              onChange={(e) => onConflictChange(e.target.value as ConflictStatus | 'All')}
+              aria-label="Filter map by conflict status"
+              className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-600/30 cursor-pointer ${
+                selectedConflict !== 'All'
+                  ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-300 dark:border-rose-700 text-rose-900 dark:text-rose-200'
+                  : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
               }`}
             >
-              <Layers className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {activeMetric === 'globalIndex'
-                  ? GLOBAL_INDEX_META[activeGlobalIndex].shortLabel
-                  : 'More Indices'}
-              </span>
+              <option value="All">Conflict: All ({countries.length})</option>
+              {CONFLICT_STATUSES.map((status) => (
+                <option key={status} value={status}>
+                  {status} ({conflictCounts[status]})
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={activeWatchlistFilter}
+              onChange={(e) => {
+                const next = e.target.value as WatchlistFilterKey | 'All';
+                setActiveWatchlistFilter(next);
+                if (next !== 'All') {
+                  setActiveGlobalIndex('terrorismImpact');
+                  onMetricChange('globalIndex');
+                }
+              }}
+              aria-label="Filter map by international security watchlist"
+              className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-600/30 cursor-pointer ${
+                activeWatchlistFilter !== 'All'
+                  ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200'
+                  : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              <option value="All">Watchlist: All Nations</option>
+              {WATCHLIST_QUICK_FILTERS.map((wf) => (
+                <option key={wf.id} value={wf.id}>
+                  {wf.label} ({watchlistCounts[wf.id]})
+                </option>
+              ))}
+            </select>
+
+            {(selectedConflict !== 'All' || activeWatchlistFilter !== 'All') && (
+              <button
+                type="button"
+                onClick={() => {
+                  onConflictChange('All');
+                  setActiveWatchlistFilter('All');
+                }}
+                aria-label="Reset conflict and watchlist filters"
+                className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <X className="w-3 h-3" />
+                <span>Reset</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              aria-expanded={showQuickFilterPills}
+              onClick={() => setShowQuickFilterPills((prev) => !prev)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                showQuickFilterPills
+                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-400'
+              }`}
+            >
+              <span>Filter Pills</span>
               <ChevronDown
-                className={`w-3.5 h-3.5 shrink-0 transition-transform ${
-                  showMoreIndicesMenu ? 'rotate-180' : ''
+                className={`w-3.5 h-3.5 transition-transform ${
+                  showQuickFilterPills ? 'rotate-180' : ''
                 }`}
               />
             </button>
-
-            {showMoreIndicesMenu && (
-              <>
-                {/* Mobile / tablet backdrop */}
-                <div
-                  className="fixed inset-0 bg-slate-950/35 z-40 sm:hidden"
-                  onClick={() => setShowMoreIndicesMenu(false)}
-                  aria-hidden="true"
-                />
-                <div
-                  role="menu"
-                  aria-label="Global Indices Selector"
-                  className="fixed inset-x-3 bottom-3 max-h-[82vh] sm:inset-auto sm:absolute sm:left-0 lg:left-auto lg:right-0 sm:top-full sm:mt-2 sm:w-[560px] lg:w-[620px] sm:max-h-[75vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 p-4"
-                >
-                  <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-200 dark:border-slate-800">
-                    <div>
-                      <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                        Global Indices Atlas Layer (14 Indices · 197 Nations)
-                      </h3>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        Select any global benchmark to shade the 3D Globe and 2D Map.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowMoreIndicesMenu(false)}
-                      aria-label="Close Global Indices menu"
-                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg cursor-pointer shrink-0"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                      <span>Close</span>
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    {GLOBAL_INDEX_CATEGORIES.map((category) => (
-                      <div
-                        key={category.id}
-                        className="p-2.5 rounded-lg bg-slate-50/80 dark:bg-slate-950/50 border border-slate-200/80 dark:border-slate-800"
-                      >
-                        <div className={`text-[11px] font-semibold uppercase tracking-wide mb-2 ${category.accentTextClass}`}>
-                          {category.label}
-                        </div>
-                        <div className="space-y-1">
-                          {category.indices.map((idxKey) => {
-                            const meta = GLOBAL_INDEX_META[idxKey];
-                            const isSelectedIdx =
-                              activeMetric === 'globalIndex' && activeGlobalIndex === idxKey;
-                            const swatchColor = isDark
-                              ? meta.colorRampDark[4]
-                              : meta.colorRampLight[4];
-                            return (
-                              <button
-                                key={idxKey}
-                                type="button"
-                                role="menuitemradio"
-                                aria-checked={isSelectedIdx}
-                                onClick={() => {
-                                  setActiveGlobalIndex(idxKey);
-                                  onMetricChange('globalIndex');
-                                  setShowMoreIndicesMenu(false);
-                                }}
-                                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-left text-xs transition-colors cursor-pointer ${
-                                  isSelectedIdx
-                                    ? 'bg-blue-700 dark:bg-blue-600 text-white font-medium'
-                                    : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800'
-                                }`}
-                              >
-                                <span className="flex items-center gap-2 min-w-0">
-                                  <span
-                                    className="w-2.5 h-2.5 rounded-xs shrink-0 border border-black/10 dark:border-white/20"
-                                    style={{ backgroundColor: swatchColor }}
-                                  />
-                                  <span className="truncate">{meta.label}</span>
-                                </span>
-                                {isSelectedIdx && <Check className="w-3.5 h-3.5 shrink-0" />}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </>
-            )}
           </div>
         </div>
       </div>
 
-      {/* Conflict Status Interactive Filter Strip */}
-      <div className="px-5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-slate-600 dark:text-slate-400 mr-1">
-            Conflict Status:
-          </span>
-          <button
-            type="button"
-            onClick={() => onConflictChange('All')}
-            className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              selectedConflict === 'All'
-                ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
-                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-400'
-            }`}
-          >
-            All ({countries.length})
-          </button>
-          {CONFLICT_STATUSES.map((status) => {
-            const active = selectedConflict === status;
-            return (
+      {/* Collapsible Conflict Status & Security Watchlist Quick-Filter Pills + Active Highlight Chips */}
+      {(showQuickFilterPills || hasActiveFilterChips) && (
+        <div className="px-4 sm:px-5 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex flex-wrap items-center justify-between gap-2">
+          {showQuickFilterPills && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mr-0.5">
+                Conflict:
+              </span>
               <button
-                key={status}
                 type="button"
-                onClick={() => onConflictChange(active ? 'All' : status)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? getConflictBadgeClasses(status)
+                onClick={() => onConflictChange('All')}
+                className={`px-2 py-0.5 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  selectedConflict === 'All'
+                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
                     : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-400'
                 }`}
               >
-                <span
-                  className="w-2 h-2 rounded-xs shrink-0"
-                  style={{ backgroundColor: CONFLICT_COLORS[status] }}
-                />
-                <span>{status}</span>
-                <span className="font-mono text-[11px] opacity-75">{conflictCounts[status]}</span>
+                All ({countries.length})
               </button>
-            );
-          })}
-        </div>
+              {CONFLICT_STATUSES.map((status) => {
+                const active = selectedConflict === status;
+                return (
+                  <button
+                    key={status}
+                    type="button"
+                    onClick={() => onConflictChange(active ? 'All' : status)}
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? getConflictBadgeClasses(status)
+                        : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-400'
+                    }`}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-xs shrink-0"
+                      style={{ backgroundColor: CONFLICT_COLORS[status] }}
+                    />
+                    <span>{status}</span>
+                    <span className="font-mono text-[10px] opacity-75">{conflictCounts[status]}</span>
+                  </button>
+                );
+              })}
 
-        <div className="flex flex-wrap items-center gap-2">
-          {activePresetDef && (
-            <div
-              className={`inline-flex items-center gap-2 px-2.5 py-1 text-xs font-medium border rounded-md ${activePresetDef.badgeClasses}`}
-            >
               <span
-                className="w-2 h-2 rounded-xs shrink-0"
-                style={{ backgroundColor: activePresetDef.accentColor }}
+                aria-hidden="true"
+                className="hidden sm:inline-block h-3.5 w-px bg-slate-200 dark:bg-slate-700 mx-1"
               />
-              <span>
-                Preset: <strong>{activePresetDef.label}</strong> ({presetMatches.length})
+
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mr-0.5">
+                Watchlist:
               </span>
-              {onClearDiscoveryPreset && (
-                <button
-                  type="button"
-                  onClick={onClearDiscoveryPreset}
-                  aria-label="Clear discovery preset highlight"
-                  className="p-0.5 hover:bg-black/5 dark:hover:bg-white/10 rounded cursor-pointer"
+              {WATCHLIST_QUICK_FILTERS.map((wf) => {
+                const active = activeWatchlistFilter === wf.id;
+                return (
+                  <button
+                    key={wf.id}
+                    type="button"
+                    onClick={() => {
+                      if (active) {
+                        setActiveWatchlistFilter('All');
+                      } else {
+                        setActiveWatchlistFilter(wf.id);
+                        setActiveGlobalIndex('terrorismImpact');
+                        onMetricChange('globalIndex');
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? wf.activeBadgeClasses
+                        : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-400'
+                    }`}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-xs shrink-0"
+                      style={{ backgroundColor: wf.dotColor }}
+                    />
+                    <span>{wf.label}</span>
+                    <span className="font-mono text-[10px] opacity-75">{watchlistCounts[wf.id]}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {hasActiveFilterChips && (
+            <div className="flex flex-wrap items-center gap-2">
+              {activePresetDef && (
+                <div
+                  className={`inline-flex items-center gap-2 px-2.5 py-1 text-xs font-medium border rounded-md ${activePresetDef.badgeClasses}`}
                 >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+                  <span
+                    className="w-2 h-2 rounded-xs shrink-0"
+                    style={{ backgroundColor: activePresetDef.accentColor }}
+                  />
+                  <span>
+                    Preset: <strong>{activePresetDef.label}</strong> ({presetMatches.length})
+                  </span>
+                  {onClearDiscoveryPreset && (
+                    <button
+                      type="button"
+                      onClick={onClearDiscoveryPreset}
+                      aria-label="Clear discovery preset highlight"
+                      className="p-0.5 hover:bg-black/5 dark:hover:bg-white/10 rounded cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               )}
-            </div>
-          )}
 
-          {onlyCulturalHubs && (
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 text-xs font-medium bg-violet-50 dark:bg-violet-950/50 text-violet-900 dark:text-violet-200 border border-violet-200 dark:border-violet-800 rounded-md">
-              <Film className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
-              <span>
-                Cultural &amp; Cinema Hubs ({culturalHubs.length})
-              </span>
-              <button
-                type="button"
-                onClick={() => setOnlyCulturalHubs(false)}
-                aria-label="Clear Cultural & Cinema Hubs highlight"
-                className="p-0.5 hover:bg-violet-100 dark:hover:bg-violet-900 rounded cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
+              {onlyCulturalHubs && (
+                <div className="inline-flex items-center gap-2 px-2.5 py-1 text-xs font-medium bg-violet-50 dark:bg-violet-950/50 text-violet-900 dark:text-violet-200 border border-violet-200 dark:border-violet-800 rounded-md">
+                  <Film className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
+                  <span>
+                    Cultural &amp; Cinema Hubs ({culturalHubs.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setOnlyCulturalHubs(false)}
+                    aria-label="Clear Cultural & Cinema Hubs highlight"
+                    className="p-0.5 hover:bg-violet-100 dark:hover:bg-violet-900 rounded cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
 
-          {customBlocMemberSet && customBloc && (
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 text-xs font-medium bg-teal-50 dark:bg-teal-950/50 text-teal-900 dark:text-teal-200 border border-teal-200 dark:border-teal-800 rounded-md">
-              <span className="w-2 h-2 rounded-xs bg-teal-600 shrink-0" />
-              <span>
-                Custom Bloc: <strong>{customBloc.name}</strong> ({customBloc.members.length})
-              </span>
-              {onClearCustomBloc && (
-                <button
-                  type="button"
-                  onClick={onClearCustomBloc}
-                  aria-label="Clear custom bloc map highlight"
-                  className="p-0.5 hover:bg-teal-100 dark:hover:bg-teal-900 rounded cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+              {customBlocMemberSet && customBloc && (
+                <div className="inline-flex items-center gap-2 px-2.5 py-1 text-xs font-medium bg-teal-50 dark:bg-teal-950/50 text-teal-900 dark:text-teal-200 border border-teal-200 dark:border-teal-800 rounded-md">
+                  <span className="w-2 h-2 rounded-xs bg-teal-600 shrink-0" />
+                  <span>
+                    Custom Bloc: <strong>{customBloc.name}</strong> ({customBloc.members.length})
+                  </span>
+                  {onClearCustomBloc && (
+                    <button
+                      type="button"
+                      onClick={onClearCustomBloc}
+                      aria-label="Clear custom bloc map highlight"
+                      className="p-0.5 hover:bg-teal-100 dark:hover:bg-teal-900 rounded cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}
         </div>
-      </div>
+      )}
 
       {/* Soft Power & Cultural Cinema Hubs Bar */}
       {activeMetric === 'softPowerScore' && (
@@ -2144,7 +2456,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
       >
         <svg
           viewBox="0 0 960 488"
-          className="w-full h-auto block max-h-[540px]"
+          className="w-full h-auto block min-h-[320px] sm:min-h-[400px] max-h-[540px]"
           role="img"
           aria-label={
             viewMode === 'globe'
@@ -2256,6 +2568,8 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 !country || !onlyCulturalHubs || country.softPowerBreakdown.isCulturalCinemaHub;
               const matchesDiscoveryPreset =
                 !country || !presetMemberSet || presetMemberSet.has(country.iso3);
+              const matchesWatchlist =
+                !country || !watchlistMemberSet || watchlistMemberSet.has(country.iso3);
               const isHighlighted =
                 matchesRegion &&
                 matchesInfluence &&
@@ -2263,11 +2577,14 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 matchesCustomBloc &&
                 matchesConflict &&
                 matchesCulturalHub &&
-                matchesDiscoveryPreset;
+                matchesDiscoveryPreset &&
+                matchesWatchlist;
               const isSelected = Boolean(
                 country && (selectedIso3 === country.iso3 || focusedSearchIso3 === country.iso3)
               );
-              const isVisitorHighlighted = Boolean(country && country.iso3 === visitorIso3);
+              const isVisitorHighlighted = Boolean(
+                showHomeHighlight && country && country.iso3 === visitorIso3
+              );
               const isHovered = Boolean(country && hoveredCountry?.iso3 === country.iso3);
               const isAllianceMember = Boolean(country && allianceMemberSet?.has(country.iso3));
               const isCustomBlocMember = Boolean(
@@ -2392,7 +2709,15 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                     if (country) setHoveredCountry(null);
                   }}
                   onClick={() => {
-                    if (country && dragMovedRef.current < 5) {
+                    if (country && dragMovedRef.current < 6) {
+                      setFocusedSearchIso3(null);
+                      if (country.iso3 !== visitorIso3) {
+                        setVisitorCardMode('hidden');
+                        if (!pinHomeHighlight) {
+                          setShowHomeHighlight(false);
+                          userDismissedHighlightRef.current = true;
+                        }
+                      }
                       onSelectCountry(country);
                     }
                   }}
@@ -2400,8 +2725,8 @@ export const WorldMap: React.FC<WorldMapProps> = ({
               );
             })}
 
-            {/* Persistent Glowing Highlight Ring / Outline for Visitor's Home Country */}
-            {visitorGeoFeature && (() => {
+            {/* Optional Glowing Highlight Ring / Outline for Visitor's Home Country */}
+            {showHomeHighlight && visitorGeoFeature && (() => {
               const visitorPath = activePathGenerator(visitorGeoFeature) || '';
               if (!visitorPath) return null;
               const factor = viewMode === 'flat' ? Math.sqrt(zoom) : 1;
@@ -2472,8 +2797,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                       className="cursor-pointer"
                       onClick={(e) => {
                         e.stopPropagation();
+                        if (dragMovedRef.current >= 6) return;
                         setSelectedAirHub(null);
                         setSelectedLandCorridor(null);
+                        setSelectedImpactLink(null);
                         setSelectedChokepoint(isActive ? null : cp);
                       }}
                     >
@@ -2555,8 +2882,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                       className="cursor-pointer"
                       onClick={(e) => {
                         e.stopPropagation();
+                        if (dragMovedRef.current >= 6) return;
                         setSelectedChokepoint(null);
                         setSelectedLandCorridor(null);
+                        setSelectedImpactLink(null);
                         setSelectedAirHub(isActive ? null : hub);
                       }}
                     >
@@ -2611,8 +2940,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                         className="cursor-pointer"
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (dragMovedRef.current >= 6) return;
                           setSelectedChokepoint(null);
                           setSelectedAirHub(null);
+                          setSelectedImpactLink(null);
                           setSelectedLandCorridor(isActive ? null : corridor);
                         }}
                       />
@@ -2646,8 +2977,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                           className="cursor-pointer"
                           onClick={(e) => {
                             e.stopPropagation();
+                            if (dragMovedRef.current >= 6) return;
                             setSelectedChokepoint(null);
                             setSelectedAirHub(null);
+                            setSelectedImpactLink(null);
                             setSelectedLandCorridor(isActive ? null : corridor);
                           }}
                         >
@@ -2710,6 +3043,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                             className="cursor-pointer"
                             onClick={(e) => {
                               e.stopPropagation();
+                              if (dragMovedRef.current >= 6) return;
                               setSelectedChokepoint(null);
                               setSelectedAirHub(null);
                               setSelectedLandCorridor(null);
@@ -2747,6 +3081,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                           className="cursor-pointer"
                           onClick={(e) => {
                             e.stopPropagation();
+                            if (dragMovedRef.current >= 6) return;
                             setSelectedChokepoint(null);
                             setSelectedAirHub(null);
                             setSelectedLandCorridor(null);
@@ -2793,6 +3128,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                     className="cursor-pointer"
                     onClick={(e) => {
                       e.stopPropagation();
+                      if (dragMovedRef.current >= 6) return;
                       onSelectCountry(impactOriginCountry);
                     }}
                   >
@@ -2819,13 +3155,14 @@ export const WorldMap: React.FC<WorldMapProps> = ({
               </g>
             )}
 
-            {/* Always-On Visitor "Your Country" Beacon Marker */}
-            {visitorCountry && projectedVisitorPin && (
+            {/* Optional Visitor "Your Country" Beacon Marker (initial load or when Highlight My Country is Yes) */}
+            {showHomeHighlight && visitorCountry && projectedVisitorPin && (
               <g
                 transform={`translate(${projectedVisitorPin.x}, ${projectedVisitorPin.y})`}
                 className="cursor-pointer"
                 onClick={(e) => {
                   e.stopPropagation();
+                  if (dragMovedRef.current >= 6) return;
                   onSelectCountry(visitorCountry);
                 }}
               >
@@ -2862,7 +3199,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
 
         {/* Click-Triggered "Your Country" Spotlight Card (opens only when user clicks Focus My Country) */}
         {visitorCardMode === 'expanded' && visitorCountry && (
-          <div className="absolute top-4 left-4 z-20 w-[335px] max-w-[calc(100%-2rem)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-amber-300 dark:border-amber-600/60 rounded-xl p-4 shadow-xl">
+          <div
+            data-map-overlay="true"
+            className="absolute top-4 left-4 z-20 w-[335px] max-w-[calc(100%-2rem)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-amber-300 dark:border-amber-600/60 rounded-xl p-4 shadow-xl"
+          >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded border bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-800">
@@ -2958,7 +3298,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
           if (!partner) return null;
           const pillarMeta = IMPACT_PILLAR_MAP[selectedImpactLink.pillar];
           return (
-            <div className="absolute top-4 left-4 z-20 w-[345px] max-w-[calc(100%-2rem)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-indigo-200 dark:border-indigo-800 rounded-xl p-4 shadow-xl">
+            <div
+              data-map-overlay="true"
+              className="absolute top-4 left-4 z-20 w-[345px] max-w-[calc(100%-2rem)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-indigo-200 dark:border-indigo-800 rounded-xl p-4 shadow-xl"
+            >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <span
@@ -3033,7 +3376,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
 
         {/* Clickable Rail & Highway Corridor Info Card Overlay */}
         {showLandRoutes && selectedLandCorridor && (
-          <div className="absolute top-4 left-4 z-20 w-[345px] max-w-[calc(100%-2rem)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-slate-200 dark:border-slate-700 rounded-xl p-4 shadow-xl">
+          <div
+            data-map-overlay="true"
+            className="absolute top-4 left-4 z-20 w-[345px] max-w-[calc(100%-2rem)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-slate-200 dark:border-slate-700 rounded-xl p-4 shadow-xl"
+          >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <span
@@ -3111,7 +3457,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
 
         {/* Clickable Aviation Mega-Hub Info Card Overlay */}
         {showAirRoutes && selectedAirHub && (
-          <div className="absolute top-4 left-4 z-20 w-[335px] max-w-[calc(100%-2rem)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-slate-200 dark:border-slate-700 rounded-xl p-4 shadow-xl">
+          <div
+            data-map-overlay="true"
+            className="absolute top-4 left-4 z-20 w-[335px] max-w-[calc(100%-2rem)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-slate-200 dark:border-slate-700 rounded-xl p-4 shadow-xl"
+          >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
@@ -3183,7 +3532,10 @@ export const WorldMap: React.FC<WorldMapProps> = ({
 
         {/* Clickable Chokepoint Info Card Overlay */}
         {showTradeRoutes && selectedChokepoint && (
-          <div className="absolute top-4 left-4 z-20 w-[330px] max-w-[calc(100%-2rem)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-slate-200 dark:border-slate-700 rounded-xl p-4 shadow-xl">
+          <div
+            data-map-overlay="true"
+            className="absolute top-4 left-4 z-20 w-[330px] max-w-[calc(100%-2rem)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-slate-200 dark:border-slate-700 rounded-xl p-4 shadow-xl"
+          >
             <div className="flex items-start justify-between gap-2">
               <div>
                 <div className="flex items-center gap-2">
@@ -3257,11 +3609,23 @@ export const WorldMap: React.FC<WorldMapProps> = ({
         )}
 
         {/* Map / Globe Controls Dock */}
-        <div className="absolute bottom-4 right-4 flex items-center gap-1 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 rounded-lg p-1 shadow-xs">
+        <div
+          data-map-overlay="true"
+          className="absolute bottom-4 right-4 z-10 flex items-center gap-1 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 rounded-lg p-1 shadow-xs"
+        >
           {viewMode === 'globe' && (
             <button
               type="button"
-              onClick={() => setIsAutoRotating((prev) => !prev)}
+              onClick={() => {
+                setIsAutoRotating((prev) => {
+                  const next = !prev;
+                  if (next && !pinHomeHighlight) {
+                    setShowHomeHighlight(false);
+                    userDismissedHighlightRef.current = true;
+                  }
+                  return next;
+                });
+              }}
               aria-label={isAutoRotating ? 'Pause globe auto-rotation' : 'Start globe auto-rotation'}
               title={isAutoRotating ? 'Pause Spin' : 'Auto-Spin'}
               className={`inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded transition-colors cursor-pointer ${
@@ -3428,7 +3792,11 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                   key={`${link.pillar}-${link.partnerIso3}`}
                   type="button"
                   onClick={() => {
+                    setSelectedChokepoint(null);
+                    setSelectedAirHub(null);
+                    setSelectedLandCorridor(null);
                     setSelectedImpactLink(isSelected ? null : link);
+                    setIsAutoRotating(false);
                     const targetCoords = coordsByIso3.get(partner.iso3);
                     if (targetCoords && viewMode === 'globe') {
                       animateGlobeToCoords(targetCoords, Math.max(zoom, 1.15));
@@ -3468,9 +3836,11 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 onClick={() => {
                   setSelectedChokepoint(null);
                   setSelectedAirHub(null);
+                  setSelectedImpactLink(null);
                   setSelectedLandCorridor(active ? null : corridor);
                   if (!active && viewMode === 'globe') {
-                    setRotation([-corridor.focusCoords[0], -corridor.focusCoords[1]]);
+                    setIsAutoRotating(false);
+                    animateGlobeToCoords(corridor.focusCoords, Math.max(zoom, 1.25));
                   }
                 }}
                 title={`${corridor.name} (${formatDistanceKm(corridor.lengthKm)})`}
@@ -3506,9 +3876,11 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 onClick={() => {
                   setSelectedChokepoint(null);
                   setSelectedLandCorridor(null);
+                  setSelectedImpactLink(null);
                   setSelectedAirHub(active ? null : hub);
                   if (!active && viewMode === 'globe') {
-                    setRotation([-hub.coordinates[0], -hub.coordinates[1]]);
+                    setIsAutoRotating(false);
+                    animateGlobeToCoords(hub.coordinates, Math.max(zoom, 1.3));
                   }
                 }}
                 title={`${hub.name} (${hub.annualPassengersM}M pax/yr)`}
@@ -3541,9 +3913,11 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 onClick={() => {
                   setSelectedAirHub(null);
                   setSelectedLandCorridor(null);
+                  setSelectedImpactLink(null);
                   setSelectedChokepoint(active ? null : cp);
                   if (!active && viewMode === 'globe') {
-                    setRotation([-cp.coordinates[0], -cp.coordinates[1]]);
+                    setIsAutoRotating(false);
+                    animateGlobeToCoords(cp.coordinates, Math.max(zoom, 1.3));
                   }
                 }}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${

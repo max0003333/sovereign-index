@@ -21,6 +21,7 @@ import {
   getCountryLandCorridors,
 } from '../../data/landTransportData';
 import { getCostOfLivingLabel, getEnergyStatusTextClass } from './DossierHelpers';
+import { getWatchlistStatusBadgeClasses } from '../../data/securityWatchlistData';
 
 const StatRow: React.FC<{ label: string; value: React.ReactNode; sub?: string }> = ({
   label,
@@ -291,6 +292,40 @@ export const MilitaryDeepDive: React.FC<{
       />
       <StatRow label="Naval Fleet Vessels" value={formatCount(mil.navalFleet)} />
       <StatRow label="Nuclear Capability" value={nuclearText} />
+
+      <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 mb-1">
+          Terrorism Impact &amp; International Security Watchlist
+        </div>
+        <StatRow
+          label="Terrorism Impact Score (GTI)"
+          value={`${country.securityRisk.terrorismImpactScore.toFixed(1)} / 100`}
+          sub={`GTI ${country.securityRisk.gtiRawScore.toFixed(2)} / 10 · Rank #${country.globalIndexRanks.terrorismImpact} of ${totalNations}`}
+        />
+        <StatRow
+          label="Security Watchlist Status"
+          value={
+            <span
+              className={`inline-block px-2 py-0.5 text-[11px] font-medium rounded border font-sans ${getWatchlistStatusBadgeClasses(
+                country.securityRisk.watchlistStatus
+              )}`}
+            >
+              {country.securityRisk.watchlistStatus}
+            </span>
+          }
+        />
+        <StatRow
+          label="FATF AML/CFT Status"
+          value={country.securityRisk.fatfStatus}
+        />
+        <StatRow
+          label="UN / Multilateral Sanctions"
+          value={country.securityRisk.isSanctionedWatchlist ? 'Sanctioned / Watchlist' : 'None Listed'}
+        />
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed pt-2">
+          {country.securityRisk.benchmarkNote}
+        </p>
+      </div>
     </div>
   );
 };

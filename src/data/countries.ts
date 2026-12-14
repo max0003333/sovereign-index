@@ -9,6 +9,7 @@ import { buildDemographicsProfileRaw } from './demographicsData';
 import { buildSpaceTechProfileRaw } from './spaceTechData';
 import { buildLandTransportProfileRaw } from './landTransportData';
 import { buildGlobalIndicesProfile } from './globalIndicesData';
+import { buildSecurityRiskProfile } from './securityWatchlistData';
 
 type RawCountryTuple = [
   iso3: string,
@@ -390,6 +391,13 @@ const BASE_COUNTRIES: CountryRecord[] = RAW_COUNTRIES.map((row) => {
     row[10],
     row[17]
   );
+  const securityRisk = buildSecurityRiskProfile({
+    iso3: row[0],
+    region: row[4],
+    perCapitaUsd: row[9],
+    leadership,
+    living: livingRaw,
+  });
   const globalIndices = buildGlobalIndicesProfile({
     iso3: row[0],
     region: row[4],
@@ -402,6 +410,7 @@ const BASE_COUNTRIES: CountryRecord[] = RAW_COUNTRIES.map((row) => {
     aviation,
     spaceTech,
     resources,
+    securityRisk,
   });
 
   return {
@@ -440,6 +449,7 @@ const BASE_COUNTRIES: CountryRecord[] = RAW_COUNTRIES.map((row) => {
     spaceTech,
     projections: buildProjectionsRaw(row[0], row[4], row[7], row[8], row[6]),
     globalIndices,
+    securityRisk,
     softPowerScore: row[14],
     softPowerPillars: {
       diplomacy: row[15],

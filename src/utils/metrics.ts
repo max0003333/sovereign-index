@@ -90,6 +90,8 @@ export function computeCountryMetrics(
         democracy: 0,
         cpi: 0,
         ruleOfLawPress: 0,
+        govStability: 0,
+        terrorismImpact: 0,
         gii: 0,
         gci: 0,
         aiDigitalReadiness: 0,
@@ -248,6 +250,9 @@ export function exportCountriesToCsv(countries: ComputedCountry[]): void {
     'Trade',
     'Overall Strength (0-100)',
     'Influence Type',
+    'Security Watchlist Status',
+    'FATF AML/CFT Status',
+    'UN/Intl Sanctions Watchlist',
     ...GLOBAL_INDEX_KEYS.flatMap((key) => [
       `${GLOBAL_INDEX_META[key].label} (Raw)`,
       `${GLOBAL_INDEX_META[key].shortLabel} Score (0-100)`,
@@ -295,6 +300,9 @@ export function exportCountriesToCsv(countries: ComputedCountry[]): void {
     c.softPowerPillars.trade,
     c.overallStrength,
     `"${c.influenceType}"`,
+    `"${c.securityRisk.watchlistStatus}"`,
+    `"${c.securityRisk.fatfStatus}"`,
+    c.securityRisk.isSanctionedWatchlist ? 'Yes' : 'No',
     ...GLOBAL_INDEX_KEYS.flatMap((key) => [
       c.globalIndices[key].rawValue,
       c.globalIndices[key].score,

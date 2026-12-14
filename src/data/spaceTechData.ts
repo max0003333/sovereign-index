@@ -22,34 +22,6 @@ export const SPACE_TIER_COLORS: Record<SpaceCapabilityTier, string> = {
   'Emerging / Partner': '#94A3B8',
 };
 
-export function getSpaceBadgeClasses(status: SpaceCapabilityTier): string {
-  switch (status) {
-    case 'Human Spaceflight & Deep Space':
-      return 'bg-blue-50 text-blue-800 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800';
-    case 'Lunar & Planetary Missions':
-      return 'bg-violet-50 text-violet-800 border-violet-200 dark:bg-violet-950/60 dark:text-violet-300 dark:border-violet-800';
-    case 'Orbital Launch Capable':
-      return 'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800';
-    case 'Satellite Operator':
-      return 'bg-teal-50 text-teal-800 border-teal-200 dark:bg-teal-950/60 dark:text-teal-300 dark:border-teal-800';
-    case 'Emerging / Partner':
-      return 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
-  }
-}
-
-export function getCyberBadgeClasses(tier: CyberCapabilityTier): string {
-  switch (tier) {
-    case 'Tier 1 Cyber Superpower':
-      return 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800';
-    case 'Tier 2 Advanced Operations':
-      return 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800';
-    case 'Tier 3 Regional Capability':
-      return 'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800';
-    case 'Defensive / Developing':
-      return 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
-  }
-}
-
 export const SPACE_TECH_SUBMETRICS: Record<
   SpaceTechSubMetric,
   {

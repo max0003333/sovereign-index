@@ -4,7 +4,8 @@ export type DiscoveryPresetId =
   | 'nuclearPowers'
   | 'fastestGrowing'
   | 'topInnovation'
-  | 'strongestPassports';
+  | 'strongestPassports'
+  | 'highTerrorismRisk';
 
 export interface DiscoveryPresetDefinition {
   id: DiscoveryPresetId;
@@ -88,6 +89,27 @@ export const DISCOVERY_PRESETS: DiscoveryPresetDefinition[] = [
         .slice(0, 15),
     formatHighlightMetric: (c) =>
       `${c.globalIndices.passportMobility.rawDisplay} (#${c.globalIndexRanks.passportMobility})`,
+  },
+  {
+    id: 'highTerrorismRisk',
+    label: 'High Terrorism Risk',
+    shortDescription:
+      'Top 18 nations ranked by Global Terrorism Index (GTI) severity and insurgency impact.',
+    mapMetric: 'globalIndex',
+    globalIndexKey: 'terrorismImpact',
+    accentColor: '#DC2626',
+    badgeClasses:
+      'bg-rose-50 text-rose-800 border-rose-300 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800',
+    getMatches: (countries) =>
+      [...countries]
+        .filter((c) => c.securityRisk.isHighTerrorismImpact || c.securityRisk.terrorismImpactScore >= 60)
+        .sort(
+          (a, b) =>
+            b.securityRisk.terrorismImpactScore - a.securityRisk.terrorismImpactScore
+        )
+        .slice(0, 18),
+    formatHighlightMetric: (c) =>
+      `GTI ${c.securityRisk.gtiRawScore.toFixed(2)}/10 (#${c.globalIndexRanks.terrorismImpact})`,
   },
 ];
 
