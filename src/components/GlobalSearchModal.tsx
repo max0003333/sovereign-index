@@ -41,6 +41,7 @@ interface GlobalSearchModalProps {
 }
 
 const PRESET_ICONS: Record<DiscoveryPresetId, React.ComponentType<{ className?: string }>> = {
+  nuclearTriad: Atom,
   nuclearPowers: Atom,
   fastestGrowing: TrendingUp,
   topInnovation: Cpu,

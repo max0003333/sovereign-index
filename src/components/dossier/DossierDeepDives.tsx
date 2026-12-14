@@ -22,6 +22,7 @@ import {
 } from '../../data/landTransportData';
 import { getCostOfLivingLabel, getEnergyStatusTextClass } from './DossierHelpers';
 import { getWatchlistStatusBadgeClasses } from '../../data/securityWatchlistData';
+import { getNuclearTriadBadgeClasses } from '../../data/militaryAssets';
 
 const StatRow: React.FC<{ label: string; value: React.ReactNode; sub?: string }> = ({
   label,
@@ -292,6 +293,66 @@ export const MilitaryDeepDive: React.FC<{
       />
       <StatRow label="Naval Fleet Vessels" value={formatCount(mil.navalFleet)} />
       <StatRow label="Nuclear Capability" value={nuclearText} />
+      <StatRow
+        label="Nuclear Triad Status"
+        value={
+          <span
+            className={`inline-block px-2 py-0.5 text-[11px] font-semibold rounded border font-sans ${getNuclearTriadBadgeClasses(
+              mil.nuclearTriad.status
+            )}`}
+          >
+            {mil.nuclearTriad.status}
+          </span>
+        }
+      />
+
+      {mil.nuclearTriad.status !== 'None' && (
+        <div className="my-2.5 p-3 rounded-lg bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-2">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+            <span
+              className={`px-2 py-0.5 rounded border ${
+                mil.nuclearTriad.hasLandLeg
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
+                  : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-900 dark:text-slate-500 dark:border-slate-800'
+              }`}
+            >
+              Land: {mil.nuclearTriad.hasLandLeg ? 'Active' : 'No'}
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded border ${
+                mil.nuclearTriad.hasAirLeg
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
+                  : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-900 dark:text-slate-500 dark:border-slate-800'
+              }`}
+            >
+              Air: {mil.nuclearTriad.hasAirLeg ? 'Active' : 'No'}
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded border ${
+                mil.nuclearTriad.hasSeaLeg
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
+                  : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-900 dark:text-slate-500 dark:border-slate-800'
+              }`}
+            >
+              Sea: {mil.nuclearTriad.hasSeaLeg ? 'Active' : 'No'}
+            </span>
+          </div>
+          <div className="space-y-1 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+            <div>
+              <strong className="text-slate-800 dark:text-slate-100">Land:</strong>{' '}
+              {mil.nuclearTriad.landSystems}
+            </div>
+            <div>
+              <strong className="text-slate-800 dark:text-slate-100">Air:</strong>{' '}
+              {mil.nuclearTriad.airSystems}
+            </div>
+            <div>
+              <strong className="text-slate-800 dark:text-slate-100">Sea:</strong>{' '}
+              {mil.nuclearTriad.seaSystems}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800">
         <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 mb-1">

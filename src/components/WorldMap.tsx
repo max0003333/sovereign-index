@@ -464,6 +464,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
   const [showQuickFilterPills, setShowQuickFilterPills] = useState(false);
   const moreIndicesRef = useRef<HTMLDivElement | null>(null);
   const [onlyCulturalHubs, setOnlyCulturalHubs] = useState(false);
+  const [highlightNuclearTriad, setHighlightNuclearTriad] = useState(false);
 
   const { watchlistCounts, watchlistMemberSet } = useMemo(() => {
     const counts: Record<WatchlistFilterKey, number> = {
@@ -622,6 +623,20 @@ export const WorldMap: React.FC<WorldMapProps> = ({
         .sort((a, b) => b.softPowerScore - a.softPowerScore),
     [countries]
   );
+
+  const { nuclearTriadNations, assessedTriadNations } = useMemo(() => {
+    const confirmed = countries
+      .filter((c) => c.militaryBreakdown.nuclearTriad.isConfirmedTriad)
+      .sort(
+        (a, b) =>
+          b.militaryBreakdown.nuclearWarheads - a.militaryBreakdown.nuclearWarheads ||
+          b.militaryScore - a.militaryScore
+      );
+    const assessed = countries.filter(
+      (c) => c.militaryBreakdown.nuclearTriad.status === 'Assessed / Undeclared Triad'
+    );
+    return { nuclearTriadNations: confirmed, assessedTriadNations: assessed };
+  }, [countries]);
 
   const topDemoNations = useMemo(() => {
     return [...countries]
@@ -1521,7 +1536,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
         ? activeSpecializedTab.shortLabel
         : 'More Indices';
   const hasActiveFilterChips = Boolean(
-    activePresetDef || onlyCulturalHubs || (customBlocMemberSet && customBloc)
+    activePresetDef || onlyCulturalHubs || highlightNuclearTriad || (customBlocMemberSet && customBloc)
   );
 
   return (
@@ -1931,8 +1946,31 @@ export const WorldMap: React.FC<WorldMapProps> = ({
             </div>
           </div>
 
-          {/* Compact Inline Conflict Status & Security Watchlist Filter Controls */}
+          {/* Compact Inline Nuclear Triad, Conflict Status & Security Watchlist Filter Controls */}
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              aria-pressed={highlightNuclearTriad}
+              onClick={() => {
+                setHighlightNuclearTriad((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setIsAutoRotating(false);
+                  }
+                  return next;
+                });
+              }}
+              title="Highlight confirmed Land · Air · Sea Nuclear Triad countries on the map"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                highlightNuclearTriad
+                  ? 'bg-rose-600 dark:bg-rose-600 text-white border-rose-600 dark:border-rose-500 shadow-xs'
+                  : 'bg-rose-50/80 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border-rose-200 dark:border-rose-800 hover:border-rose-500'
+              }`}
+            >
+              <Atom className="w-3.5 h-3.5 shrink-0" />
+              <span>Nuclear Triad ({nuclearTriadNations.length})</span>
+            </button>
+
             <select
               value={selectedConflict}
               onChange={(e) => onConflictChange(e.target.value as ConflictStatus | 'All')}
@@ -1976,14 +2014,15 @@ export const WorldMap: React.FC<WorldMapProps> = ({
               ))}
             </select>
 
-            {(selectedConflict !== 'All' || activeWatchlistFilter !== 'All') && (
+            {(selectedConflict !== 'All' || activeWatchlistFilter !== 'All' || highlightNuclearTriad) && (
               <button
                 type="button"
                 onClick={() => {
                   onConflictChange('All');
                   setActiveWatchlistFilter('All');
+                  setHighlightNuclearTriad(false);
                 }}
-                aria-label="Reset conflict and watchlist filters"
+                aria-label="Reset map highlight filters"
                 className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
               >
                 <X className="w-3 h-3" />
@@ -2121,6 +2160,23 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 </div>
               )}
 
+              {highlightNuclearTriad && (
+                <div className="inline-flex items-center gap-2 px-2.5 py-1 text-xs font-medium bg-rose-50 dark:bg-rose-950/60 text-rose-900 dark:text-rose-200 border border-rose-300 dark:border-rose-700 rounded-md">
+                  <Atom className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
+                  <span>
+                    <strong>Nuclear Triad</strong> ({nuclearTriadNations.length} Confirmed · Land · Air · Sea)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setHighlightNuclearTriad(false)}
+                    aria-label="Clear Nuclear Triad map highlight"
+                    className="p-0.5 hover:bg-rose-100 dark:hover:bg-rose-900 rounded cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               {onlyCulturalHubs && (
                 <div className="inline-flex items-center gap-2 px-2.5 py-1 text-xs font-medium bg-violet-50 dark:bg-violet-950/50 text-violet-900 dark:text-violet-200 border border-violet-200 dark:border-violet-800 rounded-md">
                   <Film className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
@@ -2158,6 +2214,74 @@ export const WorldMap: React.FC<WorldMapProps> = ({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Nuclear Triad Spotlight Bar (shown when Nuclear Triad highlight is ON or on Military metric) */}
+      {(highlightNuclearTriad || activeMetric === 'militaryScore') && (
+        <div className="px-4 sm:px-5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-rose-50/45 dark:bg-rose-950/20 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              aria-pressed={highlightNuclearTriad}
+              onClick={() => {
+                setHighlightNuclearTriad((prev) => {
+                  const next = !prev;
+                  if (next) setIsAutoRotating(false);
+                  return next;
+                });
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                highlightNuclearTriad
+                  ? 'bg-rose-600 text-white border-rose-600'
+                  : 'bg-white dark:bg-slate-950 text-rose-900 dark:text-rose-200 border-rose-200 dark:border-rose-800 hover:border-rose-500'
+              }`}
+            >
+              <Atom className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {highlightNuclearTriad ? 'Highlighting' : 'Highlight'} Nuclear Triad ({nuclearTriadNations.length})
+              </span>
+            </button>
+            <span className="text-[11px] text-slate-600 dark:text-slate-400">
+              Land ICBMs · Air Bombers · Sea SSBNs
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-400 mr-0.5">
+              <span className="w-2 h-2 rounded-xs bg-rose-600 inline-block" />
+              Confirmed:
+            </span>
+            {nuclearTriadNations.map((nation) => (
+              <button
+                key={nation.iso3}
+                type="button"
+                onClick={() => onSelectCountry(nation)}
+                title={nation.militaryBreakdown.nuclearTriad.summary}
+                className="inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-semibold bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-rose-200 dark:border-rose-800/80 rounded-md hover:border-rose-600 dark:hover:border-rose-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span aria-hidden="true">{iso2ToFlag(nation.iso2)}</span>
+                <span>{nation.name}</span>
+                <span className="font-mono tabular-nums text-rose-700 dark:text-rose-400">
+                  ~{nation.militaryBreakdown.nuclearWarheads.toLocaleString('en-US')}
+                </span>
+              </button>
+            ))}
+            {assessedTriadNations.map((nation) => (
+              <button
+                key={nation.iso3}
+                type="button"
+                onClick={() => onSelectCountry(nation)}
+                title={nation.militaryBreakdown.nuclearTriad.summary}
+                className="inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium bg-amber-50/90 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-800 rounded-md hover:border-amber-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block shrink-0" />
+                <span aria-hidden="true">{iso2ToFlag(nation.iso2)}</span>
+                <span>{nation.name}</span>
+                <span className="text-[10px] opacity-85">(Assessed)</span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
@@ -2566,6 +2690,14 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 country.leadership.conflictStatus === selectedConflict;
               const matchesCulturalHub =
                 !country || !onlyCulturalHubs || country.softPowerBreakdown.isCulturalCinemaHub;
+              const isConfirmedTriad = Boolean(
+                country?.militaryBreakdown.nuclearTriad.isConfirmedTriad
+              );
+              const isAssessedTriad = Boolean(
+                country?.militaryBreakdown.nuclearTriad.status === 'Assessed / Undeclared Triad'
+              );
+              const matchesNuclearTriad =
+                !country || !highlightNuclearTriad || isConfirmedTriad || isAssessedTriad;
               const matchesDiscoveryPreset =
                 !country || !presetMemberSet || presetMemberSet.has(country.iso3);
               const matchesWatchlist =
@@ -2577,6 +2709,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 matchesCustomBloc &&
                 matchesConflict &&
                 matchesCulturalHub &&
+                matchesNuclearTriad &&
                 matchesDiscoveryPreset &&
                 matchesWatchlist;
               const isSelected = Boolean(
@@ -2594,10 +2727,16 @@ export const WorldMap: React.FC<WorldMapProps> = ({
               const isHighlightedCulturalHub = Boolean(
                 onlyCulturalHubs && country?.softPowerBreakdown.isCulturalCinemaHub
               );
+              const isHighlightedTriad = Boolean(highlightNuclearTriad && isConfirmedTriad);
+              const isHighlightedAssessedTriad = Boolean(highlightNuclearTriad && isAssessedTriad);
 
               let fill = isDark ? '#1E293B' : '#E2E8F0';
               if (country) {
-                if (activeMetric === 'influenceType') {
+                if (isHighlightedTriad) {
+                  fill = isDark ? '#F43F5E' : '#E11D48';
+                } else if (isHighlightedAssessedTriad) {
+                  fill = isDark ? '#F59E0B' : '#D97706';
+                } else if (activeMetric === 'influenceType') {
                   fill = INFLUENCE_COLORS[country.influenceType];
                 } else if (activeMetric === 'conflictStatus') {
                   fill = CONFLICT_COLORS[country.leadership.conflictStatus];
@@ -2626,36 +2765,46 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                 ? isDark
                   ? '#FBBF24'
                   : '#D97706'
-                : isSelected
+                : isHighlightedTriad
                   ? isDark
-                    ? '#F8FAFC'
-                    : '#0F172A'
-                  : isPresetMember && activePresetDef
-                    ? activePresetDef.accentColor
-                    : isHovered
-                      ? viewMode === 'globe'
-                        ? '#38BDF8'
-                        : isDark
-                          ? '#E2E8F0'
-                          : '#1E293B'
-                      : isHighlightedCulturalHub
-                        ? isDark
-                          ? '#A78BFA'
-                          : '#7C3AED'
-                        : isAllianceMember && activeAllianceDef
-                          ? activeAllianceDef.color
-                          : isCustomBlocMember
-                            ? '#14B8A6'
-                            : viewMode === 'globe'
-                              ? isDark
-                                ? '#38BDF8'
-                                : '#FFFFFF'
-                              : isDark
-                                ? '#0F172A'
-                                : '#FFFFFF';
+                    ? '#FDE047'
+                    : '#9F1239'
+                  : isHighlightedAssessedTriad
+                    ? isDark
+                      ? '#FEF08A'
+                      : '#92400E'
+                    : isSelected
+                      ? isDark
+                        ? '#F8FAFC'
+                        : '#0F172A'
+                      : isPresetMember && activePresetDef
+                        ? activePresetDef.accentColor
+                        : isHovered
+                          ? viewMode === 'globe'
+                            ? '#38BDF8'
+                            : isDark
+                              ? '#E2E8F0'
+                              : '#1E293B'
+                          : isHighlightedCulturalHub
+                            ? isDark
+                              ? '#A78BFA'
+                              : '#7C3AED'
+                            : isAllianceMember && activeAllianceDef
+                              ? activeAllianceDef.color
+                              : isCustomBlocMember
+                                ? '#14B8A6'
+                                : viewMode === 'globe'
+                                  ? isDark
+                                    ? '#38BDF8'
+                                    : '#FFFFFF'
+                                  : isDark
+                                    ? '#0F172A'
+                                    : '#FFFFFF';
 
               const strokeOpacity =
                 isVisitorHighlighted ||
+                isHighlightedTriad ||
+                isHighlightedAssessedTriad ||
                 isSelected ||
                 isPresetMember ||
                 isHovered ||
@@ -2671,17 +2820,21 @@ export const WorldMap: React.FC<WorldMapProps> = ({
 
               const baseStrokeWidth = isVisitorHighlighted
                 ? 2.2
-                : isSelected
-                  ? 1.9
-                  : isPresetMember
-                    ? 1.45
-                    : isHovered
-                      ? 1.35
-                      : isAllianceMember || isCustomBlocMember || isHighlightedCulturalHub
-                        ? 1.1
-                        : viewMode === 'globe'
-                          ? 0.65
-                          : 0.55;
+                : isHighlightedTriad
+                  ? 2.0
+                  : isHighlightedAssessedTriad
+                    ? 1.7
+                    : isSelected
+                      ? 1.9
+                      : isPresetMember
+                        ? 1.45
+                        : isHovered
+                          ? 1.35
+                          : isAllianceMember || isCustomBlocMember || isHighlightedCulturalHub
+                            ? 1.1
+                            : viewMode === 'globe'
+                              ? 0.65
+                              : 0.55;
 
               const scaledStrokeWidth =
                 viewMode === 'flat' ? baseStrokeWidth / Math.sqrt(zoom) : baseStrokeWidth;
@@ -2691,13 +2844,18 @@ export const WorldMap: React.FC<WorldMapProps> = ({
                   key={`${rawId}-${idx}`}
                   d={d}
                   fill={fill}
-                  fillOpacity={country ? (isHighlighted || isVisitorHighlighted ? 0.96 : 0.16) : 0.25}
+                  fillOpacity={country ? (isHighlighted || isVisitorHighlighted ? 0.96 : 0.14) : 0.25}
                   stroke={strokeColor}
                   strokeOpacity={strokeOpacity}
                   strokeWidth={scaledStrokeWidth}
                   filter={
                     viewMode === 'globe' &&
-                    (isHovered || isSelected || isPresetMember || isHighlightedCulturalHub)
+                    (isHovered ||
+                      isSelected ||
+                      isPresetMember ||
+                      isHighlightedCulturalHub ||
+                      isHighlightedTriad ||
+                      isHighlightedAssessedTriad)
                       ? 'url(#border-glow)'
                       : undefined
                   }

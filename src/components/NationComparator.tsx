@@ -66,7 +66,12 @@ function normLogPerCapita(pc: number): number {
 }
 
 function formatNuclearCell(c: ComputedCountry): string {
-  const { nuclearStatus, nuclearWarheads } = c.militaryBreakdown;
+  const { nuclearStatus, nuclearWarheads, nuclearTriad } = c.militaryBreakdown;
+  if (nuclearTriad.isConfirmedTriad) {
+    return nuclearWarheads > 0
+      ? `Triad (~${formatCount(nuclearWarheads)})`
+      : 'Full Nuclear Triad';
+  }
   if (nuclearStatus === 'Confirmed') {
     return nuclearWarheads > 0 ? `Confirmed (~${formatCount(nuclearWarheads)})` : 'Confirmed';
   }

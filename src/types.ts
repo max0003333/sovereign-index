@@ -49,6 +49,28 @@ export interface AircraftBreakdown {
   transport: number;
 }
 
+export type NuclearTriadStatus =
+  | 'Full Nuclear Triad'
+  | 'Assessed / Undeclared Triad'
+  | 'Nuclear Dyad (Air & Sea)'
+  | 'Nuclear Dyad (Land & Air)'
+  | 'Sea-Based Deterrent'
+  | 'Land-Based / Developing Sea'
+  | 'NATO Nuclear Sharing'
+  | 'None';
+
+export interface NuclearTriadProfile {
+  status: NuclearTriadStatus;
+  isConfirmedTriad: boolean;
+  hasLandLeg: boolean;
+  hasAirLeg: boolean;
+  hasSeaLeg: boolean;
+  landSystems: string;
+  airSystems: string;
+  seaSystems: string;
+  summary: string;
+}
+
 export interface MilitaryBreakdown {
   activePersonnelK: number;
   tanks: number;
@@ -57,6 +79,7 @@ export interface MilitaryBreakdown {
   defenseBudgetB: number;
   nuclearStatus: NuclearStatus;
   nuclearWarheads: number;
+  nuclearTriad: NuclearTriadProfile;
 }
 
 export type ConflictStatus =

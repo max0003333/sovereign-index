@@ -1,6 +1,7 @@
 import { ComputedCountry, GlobalIndexKey, MapMetric } from '../types';
 
 export type DiscoveryPresetId =
+  | 'nuclearTriad'
   | 'nuclearPowers'
   | 'fastestGrowing'
   | 'topInnovation'
@@ -21,13 +22,33 @@ export interface DiscoveryPresetDefinition {
 
 export const DISCOVERY_PRESETS: DiscoveryPresetDefinition[] = [
   {
+    id: 'nuclearTriad',
+    label: 'Nuclear Triad Powers',
+    shortDescription:
+      'Confirmed nations operating a full Land, Air & Sea nuclear triad (USA, Russia, China, India).',
+    mapMetric: 'militaryScore',
+    accentColor: '#E11D48',
+    badgeClasses:
+      'bg-rose-50 text-rose-800 border-rose-300 dark:bg-rose-950/60 dark:text-rose-200 dark:border-rose-700',
+    getMatches: (countries) =>
+      countries
+        .filter((c) => c.militaryBreakdown.nuclearTriad.isConfirmedTriad)
+        .sort(
+          (a, b) =>
+            b.militaryBreakdown.nuclearWarheads - a.militaryBreakdown.nuclearWarheads ||
+            b.militaryScore - a.militaryScore
+        ),
+    formatHighlightMetric: (c) =>
+      `Land · Air · Sea (~${c.militaryBreakdown.nuclearWarheads.toLocaleString('en-US')})`,
+  },
+  {
     id: 'nuclearPowers',
     label: 'Nuclear Powers',
     shortDescription: 'Confirmed nuclear-armed states ranked by estimated warhead stockpiles.',
     mapMetric: 'militaryScore',
-    accentColor: '#E11D48',
+    accentColor: '#EA580C',
     badgeClasses:
-      'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800',
+      'bg-orange-50 text-orange-800 border-orange-200 dark:bg-orange-950/50 dark:text-orange-300 dark:border-orange-800',
     getMatches: (countries) =>
       countries
         .filter((c) => c.militaryBreakdown.nuclearStatus === 'Confirmed')

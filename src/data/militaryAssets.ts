@@ -1,4 +1,9 @@
-import { MilitaryBreakdown, NuclearStatus } from '../types';
+import {
+  MilitaryBreakdown,
+  NuclearStatus,
+  NuclearTriadProfile,
+  NuclearTriadStatus,
+} from '../types';
 
 type AssetTuple = [
   tanks: number,
@@ -113,6 +118,162 @@ const LANDLOCKED_ISOS = new Set([
   'UGA', 'UZB', 'VAT', 'ZMB', 'ZWE',
 ]);
 
+const DEFAULT_NON_NUCLEAR_TRIAD: NuclearTriadProfile = {
+  status: 'None',
+  isConfirmedTriad: false,
+  hasLandLeg: false,
+  hasAirLeg: false,
+  hasSeaLeg: false,
+  landSystems: 'None',
+  airSystems: 'None',
+  seaSystems: 'None',
+  summary: 'Non-nuclear weapons state.',
+};
+
+const NATO_SHARING_TRIAD: NuclearTriadProfile = {
+  status: 'NATO Nuclear Sharing',
+  isConfirmedTriad: false,
+  hasLandLeg: false,
+  hasAirLeg: true,
+  hasSeaLeg: false,
+  landSystems: 'None',
+  airSystems: 'Dual-capable NATO strike aircraft (US B61 host)',
+  seaSystems: 'None',
+  summary: 'Participates in NATO extended nuclear deterrence hosting arrangement.',
+};
+
+// Calibrated from SIPRI, IISS Military Balance & FAS Nuclear Notebook benchmarks
+const NUCLEAR_TRIAD_PROFILES: Record<string, NuclearTriadProfile> = {
+  USA: {
+    status: 'Full Nuclear Triad',
+    isConfirmedTriad: true,
+    hasLandLeg: true,
+    hasAirLeg: true,
+    hasSeaLeg: true,
+    landSystems: 'Minuteman III silo-based ICBMs (Sentinel successor)',
+    airSystems: 'B-52H Stratofortress, B-2A Spirit & B-21 Raider bombers',
+    seaSystems: 'Ohio-class SSBNs with Trident II D5 SLBMs',
+    summary: 'Full operational land, air, and continuous at-sea strategic nuclear triad.',
+  },
+  RUS: {
+    status: 'Full Nuclear Triad',
+    isConfirmedTriad: true,
+    hasLandLeg: true,
+    hasAirLeg: true,
+    hasSeaLeg: true,
+    landSystems: 'RS-24 Yars, Topol-M & RS-28 Sarmat ICBMs',
+    airSystems: 'Tu-95MS Bear & Tu-160 Blackjack strategic bombers',
+    seaSystems: 'Borei-class & Delta IV SSBNs with Bulava / Sineva SLBMs',
+    summary: 'Full operational land, air, and submarine-launched strategic nuclear triad.',
+  },
+  CHN: {
+    status: 'Full Nuclear Triad',
+    isConfirmedTriad: true,
+    hasLandLeg: true,
+    hasAirLeg: true,
+    hasSeaLeg: true,
+    landSystems: 'DF-41, DF-31AG & DF-5B road-mobile and silo ICBMs',
+    airSystems: 'H-6N air-refuelable nuclear-capable strategic bombers',
+    seaSystems: 'Type 094 Jin-class SSBNs with JL-2 / JL-3 SLBMs',
+    summary: 'Operational land, air, and sea nuclear triad with rapid missile modernization.',
+  },
+  IND: {
+    status: 'Full Nuclear Triad',
+    isConfirmedTriad: true,
+    hasLandLeg: true,
+    hasAirLeg: true,
+    hasSeaLeg: true,
+    landSystems: 'Agni-V ICBM, Agni-IV & Agni-Prime ballistic missiles',
+    airSystems: 'Rafale, Mirage 2000 & Su-30MKI strategic strike aircraft',
+    seaSystems: 'INS Arihant & INS Arighaat SSBNs with K-15 / K-4 SLBMs',
+    summary: 'Operational land, air, and sea nuclear triad anchored by No First Use doctrine.',
+  },
+  ISR: {
+    status: 'Assessed / Undeclared Triad',
+    isConfirmedTriad: false,
+    hasLandLeg: true,
+    hasAirLeg: true,
+    hasSeaLeg: true,
+    landSystems: 'Jericho II / III ballistic missiles (widely assessed)',
+    airSystems: 'F-15I Ra’am & F-35I Adir strike aircraft (widely assessed)',
+    seaSystems: 'Dolphin-class submarines with cruise missiles (widely assessed)',
+    summary: 'Maintains policy of nuclear ambiguity; widely assessed by defense analysts as a de facto triad.',
+  },
+  FRA: {
+    status: 'Nuclear Dyad (Air & Sea)',
+    isConfirmedTriad: false,
+    hasLandLeg: false,
+    hasAirLeg: true,
+    hasSeaLeg: true,
+    landSystems: 'Retired (Plateau d’Albion dismantled 1996)',
+    airSystems: 'Rafale B / M fighters with ASMPA-R cruise missiles',
+    seaSystems: 'Triomphant-class SSBNs with M51 SLBMs',
+    summary: 'Independent European Air & Sea nuclear dyad with continuous at-sea patrols.',
+  },
+  GBR: {
+    status: 'Sea-Based Deterrent',
+    isConfirmedTriad: false,
+    hasLandLeg: false,
+    hasAirLeg: false,
+    hasSeaLeg: true,
+    landSystems: 'None',
+    airSystems: 'Retired (WE.177 withdrawn 1998)',
+    seaSystems: 'Vanguard-class SSBNs with Trident II D5 SLBMs',
+    summary: 'Dedicated Continuous At-Sea Deterrence (CASD) submarine force.',
+  },
+  PAK: {
+    status: 'Nuclear Dyad (Land & Air)',
+    isConfirmedTriad: false,
+    hasLandLeg: true,
+    hasAirLeg: true,
+    hasSeaLeg: false,
+    landSystems: 'Shaheen-II/III & Ghauri ballistic missiles',
+    airSystems: 'Mirage III/V & JF-17 strike aircraft with Ra’ad ALCMs',
+    seaSystems: 'Babur-3 submarine cruise missile under development',
+    summary: 'Operational land and air nuclear dyad pursuing a nascent sea-based second-strike leg.',
+  },
+  PRK: {
+    status: 'Land-Based / Developing Sea',
+    isConfirmedTriad: false,
+    hasLandLeg: true,
+    hasAirLeg: false,
+    hasSeaLeg: false,
+    landSystems: 'Hwasong-17 / Hwasong-18 solid- and liquid-fuel ICBMs',
+    airSystems: 'No credible strategic nuclear bomber leg',
+    seaSystems: 'Pukguksong SLBM & Sinpo-class submarine testing phase',
+    summary: 'Land-based ballistic missile deterrent with experimental submarine launch programs.',
+  },
+};
+
+export function getNuclearTriadBadgeClasses(status: NuclearTriadStatus): string {
+  switch (status) {
+    case 'Full Nuclear Triad':
+      return 'bg-rose-50 text-rose-800 border-rose-300 dark:bg-rose-950/60 dark:text-rose-200 dark:border-rose-700';
+    case 'Assessed / Undeclared Triad':
+      return 'bg-amber-50 text-amber-900 border-amber-300 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-700';
+    case 'Nuclear Dyad (Air & Sea)':
+    case 'Nuclear Dyad (Land & Air)':
+    case 'Sea-Based Deterrent':
+    case 'Land-Based / Developing Sea':
+      return 'bg-orange-50 text-orange-900 border-orange-200 dark:bg-orange-950/50 dark:text-orange-200 dark:border-orange-800';
+    case 'NATO Nuclear Sharing':
+      return 'bg-sky-50 text-sky-900 border-sky-200 dark:bg-sky-950/50 dark:text-sky-200 dark:border-sky-800';
+    case 'None':
+    default:
+      return 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
+  }
+}
+
+function resolveNuclearTriad(iso3: string, nuclearStatus: NuclearStatus): NuclearTriadProfile {
+  if (NUCLEAR_TRIAD_PROFILES[iso3]) {
+    return NUCLEAR_TRIAD_PROFILES[iso3];
+  }
+  if (nuclearStatus === 'NATO Sharing') {
+    return NATO_SHARING_TRIAD;
+  }
+  return DEFAULT_NON_NUCLEAR_TRIAD;
+}
+
 export function getMilitaryBreakdown(
   iso3: string,
   militaryScore: number,
@@ -122,6 +283,7 @@ export function getMilitaryBreakdown(
 ): MilitaryBreakdown {
   const exact = DETAILED_MILITARY_ASSETS[iso3];
   if (exact) {
+    const nuclearStatus = exact[6] ?? (nuclearCapable ? 'Confirmed' : 'None');
     return {
       activePersonnelK,
       tanks: exact[0],
@@ -133,8 +295,9 @@ export function getMilitaryBreakdown(
       },
       navalFleet: exact[5],
       defenseBudgetB,
-      nuclearStatus: exact[6] ?? (nuclearCapable ? 'Confirmed' : 'None'),
+      nuclearStatus,
       nuclearWarheads: exact[7] ?? 0,
+      nuclearTriad: resolveNuclearTriad(iso3, nuclearStatus),
     };
   }
 
@@ -148,6 +311,7 @@ export function getMilitaryBreakdown(
       defenseBudgetB,
       nuclearStatus: 'None',
       nuclearWarheads: 0,
+      nuclearTriad: DEFAULT_NON_NUCLEAR_TRIAD,
     };
   }
 
@@ -169,6 +333,7 @@ export function getMilitaryBreakdown(
   const navalFleet = LANDLOCKED_ISOS.has(iso3)
     ? 0
     : Math.max(2, Math.round(scale * 28 + defenseBudgetB * 5));
+  const nuclearStatus: NuclearStatus = nuclearCapable ? 'Confirmed' : 'None';
 
   return {
     activePersonnelK,
@@ -181,7 +346,8 @@ export function getMilitaryBreakdown(
     },
     navalFleet,
     defenseBudgetB,
-    nuclearStatus: nuclearCapable ? 'Confirmed' : 'None',
+    nuclearStatus,
     nuclearWarheads: 0,
+    nuclearTriad: resolveNuclearTriad(iso3, nuclearStatus),
   };
 }

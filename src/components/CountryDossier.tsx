@@ -456,7 +456,11 @@ export const CountryDossier: React.FC<CountryDossierProps> = ({
                     </div>
                     <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                       {formatBudget(country.defenseBudgetB)}/yr
-                      {country.nuclearCapable ? ' · Nuclear Capable' : ''}
+                      {country.militaryBreakdown.nuclearTriad.isConfirmedTriad
+                        ? ' · Nuclear Triad'
+                        : country.nuclearCapable
+                          ? ' · Nuclear Capable'
+                          : ''}
                     </div>
                   </div>
 
