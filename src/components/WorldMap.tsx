@@ -167,6 +167,7 @@ interface WorldMapProps {
   selectedIso3: string | null;
   onSelectCountry: (country: ComputedCountry) => void;
   visitorIso3: string;
+  boundaryLocaleIso3: string;
   focusVisitorSignal: number;
   focusCommand?: MapFocusCommand | null;
   activeDiscoveryPreset?: DiscoveryPresetId | null;
@@ -409,6 +410,7 @@ export const WorldMap: React.FC<WorldMapProps> = ({
   selectedIso3,
   onSelectCountry,
   visitorIso3,
+  boundaryLocaleIso3,
   focusVisitorSignal,
   focusCommand,
   activeDiscoveryPreset,
@@ -640,8 +642,8 @@ export const WorldMap: React.FC<WorldMapProps> = ({
   }, []);
 
   const geoFeatures = useMemo(
-    () => applyLocaleMapBoundaries(baseGeoFeatures, visitorIso3),
-    [baseGeoFeatures, visitorIso3]
+    () => applyLocaleMapBoundaries(baseGeoFeatures, boundaryLocaleIso3),
+    [baseGeoFeatures, boundaryLocaleIso3]
   );
 
   const graticuleGeo = useMemo(() => geoGraticule10(), []);

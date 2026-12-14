@@ -58,8 +58,10 @@ import { DISCOVERY_PRESET_MAP, DiscoveryPresetId } from './utils/discoveryPreset
 import {
   buildPersonalizedCompareIsos,
   clearManualVisitorOverride,
+  detectActualVisitorCountrySync,
   detectVisitorCountrySync,
   detectVisitorCountryViaIp,
+  hasIndianBrowserSignal,
   saveManualVisitorIso3,
   VisitorLocationState,
 } from './utils/visitorLocation';
@@ -134,9 +136,15 @@ export default function App() {
     return DEFAULT_WEIGHTS;
   });
 
+  // Selected 'My Location' country (starts auto-detected; user can switch in top bar to preview/compare)
   const [visitorLocation, setVisitorLocation] = useState<VisitorLocationState>(() =>
     detectVisitorCountrySync(COUNTRIES)
   );
+  // Visitor's actual physical region (strictly locked to IP / timezone / locale — never changed by manual dropdown)
+  const [actualVisitorRegionIso3, setActualVisitorRegionIso3] = useState<string>(() => {
+    if (hasIndianBrowserSignal()) return 'IND';
+    return detectActualVisitorCountrySync(COUNTRIES).iso3;
+  });
   const [focusVisitorSignal, setFocusVisitorSignal] = useState(0);
 
   const [hasCustomCompare, setHasCustomCompare] = useState<boolean>(() => {
@@ -293,12 +301,18 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [showGlobalSearch]);
 
-  // Lightweight non-blocking IP geolocation refinement (skipped if user manually selected a country)
+  // Lightweight non-blocking IP geolocation check on mount:
+  // 1) Always locks actualVisitorRegionIso3 for locale-aware India boundaries (even if user has a manual 'My Location' override).
+  // 2) Refines visitorLocation only when not manually overridden.
   useEffect(() => {
-    if (visitorLocation.source === 'manual') return;
     let active = true;
     detectVisitorCountryViaIp(COUNTRIES).then((ipIso3) => {
       if (!active || !ipIso3) return;
+      setActualVisitorRegionIso3((prev) => {
+        // If IP confirms India OR browser timezone/locale already confirms India, lock to 'IND'
+        if (ipIso3 === 'IND' || hasIndianBrowserSignal()) return 'IND';
+        return prev === 'IND' ? prev : ipIso3;
+      });
       setVisitorLocation((prev) => {
         if (prev.source === 'manual') return prev;
         if (prev.iso3 === ipIso3 && prev.source === 'ip') return prev;
@@ -308,7 +322,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [visitorLocation.source]);
+  }, []);
 
   // Keep default comparator synced to [Visitor's Country] + Top 2 Global Powers until user customizes it
   useEffect(() => {
@@ -1097,6 +1111,7 @@ export default function App() {
                 selectedIso3={selectedCountryIso}
                 onSelectCountry={handleSelectCountry}
                 visitorIso3={visitorLocation.iso3}
+                boundaryLocaleIso3={actualVisitorRegionIso3}
                 focusVisitorSignal={focusVisitorSignal}
                 focusCommand={mapFocusCommand}
                 activeDiscoveryPreset={activeDiscoveryPreset}

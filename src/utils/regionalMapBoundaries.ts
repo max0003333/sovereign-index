@@ -10,8 +10,9 @@ import type { Feature, Geometry, MultiPolygon, Polygon, Position } from 'geojson
  *  - Karakoram/Mintaka jct:   [75.898, 36.666]  (PAK[63] === CHN[212])
  *  - Demchok/Ladakh junction: [79.210, 32.994]  (IND[100] === CHN[207])
  *
- * Applied ONLY when viewing the map from India (`visitorIso3 === 'IND'`).
- * All other visitor locales retain the unmodified Natural Earth baseline geometry.
+ * Applied strictly based on the visitor's actual detected region (`actualVisitorIso3 === 'IND'`),
+ * never altered by manual 'My Location' preview dropdown selections.
+ * Visitors outside India always retain the unmodified Natural Earth baseline geometry.
  */
 
 // Intermediate points going north from Jammu/Sialkot [74.451, 32.765] to Wakhan/Chitral [72.921, 36.721]
@@ -53,9 +54,9 @@ function findClosestVertexIndex(ring: Position[], target: [number, number], maxD
 
 export function applyLocaleMapBoundaries<P extends Record<string, unknown>>(
   baseFeatures: Feature<Geometry, P>[],
-  visitorIso3: string
+  actualVisitorIso3: string
 ): Feature<Geometry, P>[] {
-  if (visitorIso3 !== 'IND') {
+  if (actualVisitorIso3 !== 'IND') {
     return baseFeatures;
   }
 

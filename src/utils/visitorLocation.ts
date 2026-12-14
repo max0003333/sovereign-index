@@ -271,17 +271,45 @@ export function clearManualVisitorOverride(): void {
   }
 }
 
-export function detectVisitorCountrySync(countries: CountryRecord[]): VisitorLocationState {
+/**
+ * Returns true if the visitor's actual browser timezone or locale indicates India
+ * (Asia/Kolkata, Asia/Calcutta, or any *-IN locale such as en-IN, hi-IN, gu-IN, ta-IN, etc.),
+ * completely independent of any manual 'My Location' dropdown selection.
+ */
+export function hasIndianBrowserSignal(): boolean {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz === 'Asia/Kolkata' || tz === 'Asia/Calcutta') {
+      return true;
+    }
+  } catch {
+    // ignore Intl errors
+  }
+
+  if (typeof navigator !== 'undefined') {
+    const langs = [...(navigator.languages ?? []), navigator.language].filter(Boolean);
+    for (const tag of langs) {
+      const parts = tag.split(/[-_]/);
+      for (let i = parts.length - 1; i >= 1; i--) {
+        if (/^IN$/i.test(parts[i])) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Detects the visitor's actual physical region from browser timezone/locale ONLY,
+ * strictly ignoring any manual 'My Location' dropdown override saved in localStorage.
+ */
+export function detectActualVisitorCountrySync(countries: CountryRecord[]): VisitorLocationState {
   const validIso3 = new Set(countries.map((c) => c.iso3));
   const iso2ToIso3 = new Map(countries.map((c) => [c.iso2.toUpperCase(), c.iso3]));
 
-  // 1. Respect explicit user override if saved
-  const manual = getSavedManualVisitorIso3(validIso3);
-  if (manual) {
-    return { iso3: manual, source: 'manual' };
-  }
-
-  // 2. Try browser IANA Timezone (most reliable client-side signal for physical location)
+  // 1. Browser IANA Timezone (most reliable client-side signal for physical location)
   try {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (tz && TIMEZONE_TO_ISO3[tz] && validIso3.has(TIMEZONE_TO_ISO3[tz])) {
@@ -291,14 +319,27 @@ export function detectVisitorCountrySync(countries: CountryRecord[]): VisitorLoc
     // ignore Intl errors
   }
 
-  // 3. Try browser locale region subtag (e.g. en-IN, en-GB, de-DE)
+  // 2. Browser locale region subtag (e.g. en-IN, en-GB, de-DE)
   const localeIso2 = extractIso2FromLocales();
   if (localeIso2 && iso2ToIso3.has(localeIso2)) {
     return { iso3: iso2ToIso3.get(localeIso2)!, source: 'locale' };
   }
 
-  // 4. Clean fallback
+  // 3. Clean fallback
   return { iso3: 'USA', source: 'fallback' };
+}
+
+export function detectVisitorCountrySync(countries: CountryRecord[]): VisitorLocationState {
+  const validIso3 = new Set(countries.map((c) => c.iso3));
+
+  // 1. Respect explicit user override if saved (for 'My Location' preview & comparison)
+  const manual = getSavedManualVisitorIso3(validIso3);
+  if (manual) {
+    return { iso3: manual, source: 'manual' };
+  }
+
+  // 2. Fall back to actual browser-detected region
+  return detectActualVisitorCountrySync(countries);
 }
 
 /**
